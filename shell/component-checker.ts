@@ -8,12 +8,13 @@
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
+import * as crypto from 'crypto';
 import { execSync, spawn } from 'child_process';
 import { getDataDir } from './portable-paths';
 import { extractZipToDir } from './zip-read';
 
 // ── 类型 ──
-interface SrcEntry { url: string; kind: 'zip' | 'tar.gz' | 'binary' | 'sfx7z'; }
+interface SrcEntry { url: string; kind: 'zip' | 'tar.gz' | 'binary' | 'sfx7z'; sha256?: string; }
 
 interface ComponentDef {
     bundled?: boolean;
@@ -567,7 +568,7 @@ async function _downloadAndInstall(
     const dlFile = path.join(dlDir, '_dl_' + name + ext);
 
     console.log('[components] ' + name + ': downloading ' + src.url.slice(0, 80) + ' ...');
-    await _download(src.url, dlFile, src.kind === 'sfx7z' ? 300000 : 120000);
+    await _download(src.url, dlFile, src.kind === 'sfx7z' ? 300000 : 120000, src.sha256);
 
     const size = fs.statSync(dlFile).size;
     if (size < 512) throw new Error('Download too small: ' + size + ' bytes');
@@ -899,18 +900,19 @@ function _safeRmDir(dir: string): void {
 
 // ── 下载（Node.js https 流式，零依赖，带重定向） ──
 
-function _download(url: string, dest: string, timeoutMs: number): Promise<void> {
+function _download(url: string, dest: string, timeoutMs: number, expectedSha256?: string): Promise<void> {
     const https = require('https') as typeof import('https');
-    const http = require('http') as typeof import('http');
 
     const doReq = (targetUrl: string, redirects: number): Promise<void> => {
         if (redirects > 5) return Promise.reject(new Error('Too many redirects'));
         return new Promise<void>((resolve, reject) => {
             const u = new URL(targetUrl);
-            const transport = u.protocol === 'http:' ? http : https;
+            // ★ 组件下载链强制 https（含重定向目标）：明文 http 可被本机/网络中间人替换二进制
+            if (u.protocol !== 'https:') { return reject(new Error('insecure download URL (https required): ' + u.protocol)); }
+            const transport = https;
             const req = transport.get({
                 hostname: u.hostname,
-                port: u.port || (u.protocol === 'http:' ? 80 : 443),
+                port: u.port || 443,
                 path: u.pathname + u.search,
                 timeout: timeoutMs,
                 headers: { 'User-Agent': 'Mozilla/5.0 (qqqide)' },
@@ -927,7 +929,28 @@ function _download(url: string, dest: string, timeoutMs: number): Promise<void> 
                 }
                 const file = fs.createWriteStream(dest);
                 res.pipe(file);
-                file.on('finish', () => { file.close(); resolve(); });
+                file.on('finish', () => {
+                    file.close();
+                    // ★ 完整性：长度 + 可选 sha256（manifest src.sha256 提供时强制校验）
+                    try {
+                        const expectedLen = Number(res.headers['content-length'] || 0);
+                        if (expectedLen > 0 && fs.statSync(dest).size !== expectedLen) {
+                            try { fs.unlinkSync(dest); } catch { }
+                            return reject(new Error('download size mismatch'));
+                        }
+                        if (expectedSha256) {
+                            const h = crypto.createHash('sha256').update(fs.readFileSync(dest)).digest('hex');
+                            if (h.toLowerCase() !== String(expectedSha256).toLowerCase()) {
+                                try { fs.unlinkSync(dest); } catch { }
+                                return reject(new Error('download sha256 mismatch'));
+                            }
+                        }
+                    } catch (e: any) {
+                        try { fs.unlinkSync(dest); } catch { }
+                        return reject(e);
+                    }
+                    resolve();
+                });
                 file.on('error', (e: any) => { try { fs.unlinkSync(dest); } catch {} reject(e); });
                 res.on('error', (e: any) => { try { fs.unlinkSync(dest); } catch {} reject(e); });
             });
