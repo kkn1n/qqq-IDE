@@ -84,12 +84,9 @@ html[data-theme="dark"] .qqq-tab-btn.qqq-tab-roam::after { background: var(--bor
 }
 #quest-bar .quest-tofu-edit { position: relative; z-index: 1; }
 
-/* ── 全态底图层 #livery-bg：空白态与聊天态共用同一套取景（唯一实现） ──────────
-   语序恒 底图 → 薄纱 →（空白态）.tp-eyes → 内容。
-   为什么住在 #messages-wrap 而不是 .tp-wrap：任务卡层只在「~New quest~ 空白草稿」出现，
-   聊天态整层 display:none，底图会跟着一起消失。搬到常驻层后两个状态共用同一组取景参数
-   —— 调淡化 / 换栏位底图只改这一处，禁再往 .tp-wrap 里写第二份。
-   ★ 辉光仍压薄纱之上：底图靠 --dusk-hero-fade 无限变淡，眼睛一点都不淡。
+/* ── AI 面板 · 空白面板（任务卡层）：原画做底，向下融入输入区 ────────────
+   三层：::before = 原画（-3）、::after = 暮色薄纱（-2）、.tp-eyes = 双眼辉光+流光（-1）。
+   ★ 辉光故意压在薄纱之上：底图靠 --dusk-hero-fade 无限变淡，眼睛一点都不淡。
    辉光与底图同 background-size/position ⇒ 像素级重合，原画怎么缩放平移光都钉在瞳孔上
    （底图禁再手绘瞳孔：改色只走辉光层，流光只走流光层）。screen 只加光不减光，
    瞳孔黑核与高光不被吃掉；流光层虹膜区留空（光束从虹膜外沿才起），墨绿不被冲亮。
@@ -98,19 +95,20 @@ html[data-theme="dark"] .qqq-tab-btn.qqq-tab-roam::after { background: var(--bor
    只裁下半身、人不缩。图高恒 ≈ 98.4% 面板高，底边永远落在蒙版已全透明的那一段，
    底部不存在可看的硬切线。基准 左右 127%（60% -8px）/ 中栏 139%（62% -9px）
    （2026-12-25 22:14 定档：人物位置/大小/浓淡 = 32楼基准，眼睛 = 24楼原样）。
-   cqh 需要容器声明 size（本层自己声明）；低版本吃掉这条时回落到基准百分比。
+   cqh 需要 .tp-wrap 声明 size 容器；低版本吃掉这条时回落到基准百分比。
    蒙版 76% 起渐隐：人物上移后下段不必再显，越快融进输入区底色越干净。
    ::after 收尾色必须 = --card-bg（下方 #input-area 的背景色）；用 --background-color
    会在两者交界处留一条色差直线。 */
-#livery-bg { position: absolute; inset: 0; z-index: 0; pointer-events: none; container-type: size; }
-#livery-bg::before,
-#livery-bg::after {
+.tp-wrap { container-type: size; }
+.tp-wrap::before,
+.tp-wrap::after {
   content: '';
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
-#livery-bg::before {
+.tp-wrap::before {
+  z-index: -3;
   background-image: var(--livery-hero);
   background-position: 60% -8px;
   background-size: max(127%, 56cqh) auto;
@@ -119,22 +117,14 @@ html[data-theme="dark"] .qqq-tab-btn.qqq-tab-roam::after { background: var(--bor
   -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 76%, rgba(0, 0, 0, 0.4) 88%, rgba(0, 0, 0, 0) 96%);
   mask-image: linear-gradient(180deg, #000 0%, #000 76%, rgba(0, 0, 0, 0.4) 88%, rgba(0, 0, 0, 0) 96%);
 }
-#livery-bg::after {
+.tp-wrap::after {
+  z-index: -2;
   background: linear-gradient(180deg, var(--dusk-scrim) 0%, var(--dusk-scrim) 50%, var(--card-bg) 100%);
 }
-html[data-ai-panel="1"] #livery-bg::before {
+html[data-ai-panel="1"] .tp-wrap::before {
   background-position: 62% -9px;
   background-size: max(139%, 57.9cqh) auto;
 }
-
-/* 聊天态（panel-tasks.js 在「非空白草稿」时给 <html> 挂 .qqq-chat）：
-   底图退成一层淡影 + 更厚的薄纱，字压在画上也清楚 —— 看得到画，但压不糊字。
-   两档都只是主题变量：想更浓/更淡只改 theme.js 的 --dusk-hero-fade-chat / --dusk-veil-chat。 */
-html.qqq-chat #livery-bg::before { opacity: var(--dusk-hero-fade-chat, 0.72); }
-html.qqq-chat #livery-bg::after {
-  background: linear-gradient(180deg, var(--dusk-veil-chat) 0%, var(--dusk-veil-chat) 78%, var(--card-bg) 100%);
-}
-.tp-wrap { container-type: size; }
 
 /* ── AI 面板 · 双眼辉光 + 向外射出的流光 ──────────────────────────────────
    .tp-eyes 压薄纱之上（z-index:-1）⇒ 底图再淡眼睛恒亮。

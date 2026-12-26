@@ -602,9 +602,6 @@
     }
     function _refresh() {
         var show = _isBlankDraft();
-        // 涂装底图两档（唯一切换点）：空白草稿 = 卡层在场 = 默认档；有楼层 = html.qqq-chat。
-        // 两档只是 --dusk-hero-fade-chat / --dusk-veil-chat 两个值，样式全在 qqqide-livery.css。
-        try { document.documentElement.classList.toggle('qqq-chat', !show); } catch (_) { }
         if (show && !_pane) { _pane = _build(); }
         var was = _pane ? (_pane.style.display !== 'none') : false;
         if (_pane) _pane.style.display = show ? '' : 'none';

@@ -192,7 +192,7 @@ body{font-family:system-ui,-apple-system,sans-serif,Segoe UI Emoji,Apple Color E
 .quest-drop-body{/* max-height/overflow 已移至父 .quest-drop */}
 /* q3 floor 导航行已删除（card-pool 架构）*/
 #messages-wrap{position:relative;min-height:0;overflow:visible;display:flex;flex-direction:column}
-#messages{overflow-y:scroll;overflow-x:hidden;padding:12px 13px 12px 8px;min-height:0;position:relative;z-index:1;flex:1;scrollbar-width:none}
+#messages{overflow-y:scroll;overflow-x:hidden;padding:12px 13px 12px 8px;min-height:0;position:relative;flex:1;scrollbar-width:none}
 #messages::-webkit-scrollbar{display:none;width:0;height:0}
 .msg{margin-bottom:10px;line-height:1.5}
 /* 用户消息气泡 */
@@ -950,8 +950,6 @@ var _orig={};
 </div>
 <!-- q3 floor 导航行已删除 -->
 <div id="messages-wrap">
-<!-- 涂装底图的常驻层（样式唯一真源 core/qqqide-livery.css）——空白态与聊天态共用同一取景 -->
-<div id="livery-bg" aria-hidden="true"></div>
 <div id="scroll-mark-layer"></div>
 <div id="messages">
 <div id="search-bar">
