@@ -48,6 +48,25 @@ test('引导确认回合：确认回复仅在带 reasoning（或思维关档）�
   assert.ok(!/conversation\.push\(\{ role: 'assistant', content: _cleanAck, _guideAck: true, _guideText: _guideText/.test(seg), '禁回潮到无条件写入确认回复');
 });
 
+test('引导确认后：下一间 house 请求副本追续行指令（不写会话 · 防确认即完结）', () => {
+  // 背景：确认回复入会话后请求尾 = assistant，模型常把「确认」当最终答复 → 纯文本收尾被同一条
+  //   final 判据当场收掉楼层（全库 313 例 22 例，q297 f95 典型）。修法（方案 A，2026-12-26）：
+  //   确认回复入会话分支置 _guideResumeHint → 下一间 house 调用用 conversation.concat 临时视图
+  //   尾追一条 user 续行指令，拿到 response 才清；禁写 conversation。
+  assert.ok(LOOP.indexOf('var _guideResumeHint = false;') > -1, '缺失 _guideResumeHint 声明（每层楼局部）');
+  const pushIdx = LOOP.indexOf("_guideAck: true, _floor: self._ctx.totalFloors, reasoning_content: _ackResp.reasoning_content || undefined });");
+  assert.ok(pushIdx > -1, '找不到确认回复入会话 push');
+  assert.ok(LOOP.slice(pushIdx, pushIdx + 200).indexOf('_guideResumeHint = true;') > -1, '确认回复入会话后必须置 _guideResumeHint = true');
+  const callIdx = LOOP.indexOf('var response = await self._callGateway(_cwView, {');
+  assert.ok(callIdx > -1, 'house 调用必须传 _cwView（禁直接 self.conversation）');
+  const seg = LOOP.slice(callIdx - 600, callIdx + 500);
+  assert.ok(seg.indexOf("content: '[GUIDE ACK] ") > -1, '续行指令缺失');
+  assert.ok(seg.indexOf('_cwView = self.conversation.concat(') > -1, '续行指令必须走 conversation.concat 临时视图（禁写会话）');
+  assert.ok(seg.indexOf('if (response) _guideResumeHint = false;') > -1, '拿到响应后必须清标记（一次性）');
+  // 续行指令不得单独 push 进会话（会话零改动）
+  assert.ok(LOOP.indexOf("conversation.push({ role: 'user', content: '[GUIDE ACK]") === -1, '续行指令禁写入 conversation');
+});
+
 test('auto-repair：预算按次数计（非一击即死）+ 推理真因先做非破坏修复', () => {
   assert.ok(GW.indexOf('self._lastUpstreamErrorText = String(msg ||') > -1, '网关必须留上游 400 原文（auto-repair 分真因依据）');
   assert.ok(EXEC.indexOf('_repairReasoninglessAssistants = function') > -1, '缺失 _repairReasoninglessAssistants');

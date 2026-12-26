@@ -1096,7 +1096,7 @@ window.addEventListener('beforeunload', function () {
 //    ai_html 捕获的也是摧毁后的 DOM → 只靠 DOM 快照时引导块必丢。
 // ★ 唯一真理源 = conversation 里的引导条目（_injected user）：引导原文 + 确认回复（_guideAckText）
 //    同挂一条 → 红条/绿条成对还原；旧楼层（确认消息自带绿条）走 _guideAck 分支兜底。
-//    onDone / _buildFloorDOM 两处调用；按 data-guide-idx（会话下标）去重，可反复调用。
+//    onDone / _buildFloorDOM 两处调用；先清旧块再按本次 conv 重建（幂等，下标不可信），可反复调用。
 function _restoreGuideBlocksToContentWrap(contentWrap, conv, floorNum) {
     if (!contentWrap || !conv || !conv.length) return;
     // ★ 现场块（引导点击瞬间建、无 data-guide-idx）仍在 → 它就是本层真理，不重复补
@@ -1125,21 +1125,26 @@ function _restoreGuideBlocksToContentWrap(contentWrap, conv, floorNum) {
         var idx = String(i);
         if (m._injected && m.role === 'user') {
             var injText = String(m.content || '').replace(/^\[GUIDE\]\s*/, '').trim();
-            if (injText && !contentWrap.querySelector('[data-guide-idx="' + idx + '"]')) frag.appendChild(_mkInject(idx, injText));
+            if (injText) frag.appendChild(_mkInject(idx, injText));
             if (m._guideAckText) {
-                if (!contentWrap.querySelector('[data-guide-idx="' + idx + 'a"]')) frag.appendChild(_mkAck(idx + 'a', m._guideAckText));
+                frag.appendChild(_mkAck(idx + 'a', m._guideAckText));
                 paired = true;
             }
         } else if (m._guideAck && m.role === 'assistant') {
             if (paired) { paired = false; continue; }
-            if (contentWrap.querySelector('[data-guide-idx="' + idx + '"]')) continue;
             frag.appendChild(_mkAck(idx, m.content));
         }
     }
+    // conv 里没有引导条目（旧楼层只存了 ai_html）→ 一个字都不动，保住 DOM 里已有的块
     if (!frag.childNodes.length) return;
-    // 插到已有引导块之前（保持对话顺序），无则插到最前——引导恒在终稿正文之前
-    var _firstGuide = contentWrap.querySelector('.msg-flow-guide-inject, .msg-flow-guide-ack');
-    contentWrap.insertBefore(frag, _firstGuide || contentWrap.firstChild);
+    // ★ 下标不可信：DOM 快照里的 data-guide-idx 来自另一个基准的会话（onDone 传整段会话 = 全局下标，
+    //   切回重建传楼层切片 = 本地下标，差 _floorStartIdx）→ 按下标去重必然漏出两层叠块（q297 f95 实锤）。
+    //   统一改法：按本次 conv 重建，新块插在旧首块原位上，其余带 data-guide-idx 的旧块全部摘掉（幂等）。
+    var _stale = contentWrap.querySelectorAll('[data-guide-idx]');
+    var _ref = _stale.length ? _stale[0] : null;
+    for (var _k = 0; _k < _stale.length; _k++) if (_stale[_k] !== _ref) _stale[_k].remove();
+    contentWrap.insertBefore(frag, _ref || contentWrap.firstChild);
+    if (_ref) _ref.remove();
 }
 
 // ═══ 子弹按钮 — 粘贴板→磁盘文件→编辑框 📎 注入 ═══

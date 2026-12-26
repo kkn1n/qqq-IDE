@@ -781,6 +781,10 @@ var AgentLoop = (function () {
         self._lastTier = tier;  // ★ 记录当前等级，压缩时复用
         self._log('◆ ' + tier.label);
         var maxIterations = 200;
+        // ★ 引导续行标记：确认回复一旦写进会话（请求尾 = assistant），下一间 house 的请求副本
+        //   要追一条 user 续行指令（不写会话）——否则模型把「确认」当本轮答复、纯文本收尾，
+        //   被同一条 final 判据当场收掉楼层（全库 22/313 = 7% 实锤，q297 f95 典型）。
+        var _guideResumeHint = false;
         var conversationSnapshot = self.conversation.length;
         self._houses = [];
         self._a4Snapshots = {};
@@ -921,6 +925,7 @@ var AgentLoop = (function () {
                         var _thinkOn = !!(tier && tier.thinking && tier.thinking.type !== 'disabled');
                         if (_ackResp.reasoning_content || !_thinkOn) {
                             self.conversation.push({ role: 'assistant', content: _cleanAck, _guideAck: true, _floor: self._ctx.totalFloors, reasoning_content: _ackResp.reasoning_content || undefined });
+                            _guideResumeHint = true;
                         } else {
                             self._log('⚠ guide ack: no reasoning_content — kept out of conversation (UI only)');
                             if (typeof self._writeFileLog === 'function') self._writeFileLog('⚠ guide ack: no reasoning_content — kept out of conversation floor=' + self._ctx.totalFloors);
@@ -1023,7 +1028,14 @@ var AgentLoop = (function () {
                 }
                 self._lastCallTs = Date.now();
                 var _hStart = Date.now();
-                var response = await self._callGateway(self.conversation, {
+                // ★ 引导续行（只活在请求副本，与确认回合 _ackView 同款手法）：确认回合后请求尾是
+                //   assistant，模型易把确认当答复直接收尾 → 请求副本尾追一条 user 续行指令（会话零改动）；
+                //   拿到响应才清（失败重试期间仍带，指令不丢）。
+                var _cwView = self.conversation;
+                if (_guideResumeHint) {
+                    _cwView = self.conversation.concat([{ role: 'user', content: '[GUIDE ACK] The guide has been acknowledged. Now continue this floor according to the guide: if it changes direction, follow it; if it is a question or extra info, answer briefly and keep going. If work remains, call tools and carry on \u2014 do not end the floor with only an acknowledgement. If the task is already complete, give the final answer as usual.', _floor: self._ctx.totalFloors }]);
+                }
+                var response = await self._callGateway(_cwView, {
                     token: token,
                     onToken: onToken,
                     onReasoning: onReasoning,
@@ -1031,6 +1043,7 @@ var AgentLoop = (function () {
                     tier: tier,
                     noTools: opts.noTools || false
                 });
+                if (response) _guideResumeHint = false;
 
                 if (!response) {
                     // ★ 网络中断自动重试 (SSE droppage, 非 HTTP 错误码)
