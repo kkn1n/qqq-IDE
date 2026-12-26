@@ -355,7 +355,7 @@
 
   function _withLiveryAssets(v) {
     v['--livery-hero'] = _liveryUrl('AI 面板空白区底图.png');
-    v['--livery-hero-sword'] = _liveryUrl('AI 面板空白区底图-剑与玫瑰.png');
+
     v['--livery-eyes'] = _liveryUrl('双眼辉光层.png');
     v['--livery-eyes-flow'] = _liveryUrl('双眼流光层.png');
     v['--livery-banner'] = _liveryUrl('AI 面板顶栏横幅.png');

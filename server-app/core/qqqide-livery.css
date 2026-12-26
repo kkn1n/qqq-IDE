@@ -126,12 +126,7 @@ html[data-ai-panel="1"] #livery-bg::before {
   background-position: 62% -9px;
   background-size: max(139%, 57.9cqh) auto;
 }
-/* 左/右栏 =「剑与玫瑰」底图（同一张；画里没人 ⇒ 无眼部辉光层）。只有中栏是主角。
-   画幅比与人物底图完全相同（1230×2160 = 820×1440）⇒ 取景、蒙版、淡化一个都不用改。 */
-html[data-ai-panel="0"] #livery-bg::before,
-html[data-ai-panel="2"] #livery-bg::before { background-image: var(--livery-hero-sword); }
-html[data-ai-panel="0"] .tp-eyes,
-html[data-ai-panel="2"] .tp-eyes { display: none; }
+
 /* 聊天态（panel-tasks.js 在「非空白草稿」时给 <html> 挂 .qqq-chat）：
    底图退成一层淡影 + 更厚的薄纱，字压在画上也清楚 —— 看得到画，但压不糊字。
    两档都只是主题变量：想更浓/更淡只改 theme.js 的 --dusk-hero-fade-chat / --dusk-veil-chat。 */
