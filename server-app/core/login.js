@@ -691,7 +691,7 @@
     return s;
   }
 
-  var LDR_FREEBIE_ROW_HTML = '<div data-fbt="{total}" data-fbm="{mint}" data-fbs="{saved}" data-fbn="{nonai}" style="display:flex;align-items:center;padding:5px 0;font-size:12px;gap:6px;">' +
+  var LDR_FREEBIE_ROW_HTML = '<div data-fbt="{total}" data-fbm="{mint}" data-fbs="{saved}" data-fbn="{nonai}" data-fbd="{dline}" style="display:flex;align-items:center;padding:5px 0;font-size:12px;gap:6px;">' +
     '<span style="width:24px;color:var(--text-dim,#888);text-align:right;">#{rank}</span>' +
     '<span style="width:18px;">{flag}</span>' +
     '<span style="flex:1;">{phone}</span>' +
@@ -707,9 +707,54 @@
       s += LDR_FREEBIE_ROW_HTML.replace('{rank}', e.rank).replace('{flag}', fl).replace('{phone}', _ldrPhone(e.phone))
         .replace('{ge}', geAmt)
         .replace('{total}', e.freebie_ge != null ? e.freebie_ge : '')
-        .replace('{mint}', e.mint_ge || 0).replace('{saved}', e.saved_ge || 0).replace('{nonai}', e.nonai_ge || 0);
+        .replace('{mint}', e.mint_ge || 0).replace('{saved}', e.saved_ge || 0).replace('{nonai}', e.nonai_ge || 0)
+        .replace('{dline}', e.dline_ge || 0);
     }
     return s;
+  }
+
+  // ★ 白嫖榜窗口切换（全部 / 近 30 天）：近 30 天榜按需计算（服务端 5 分钟缓存），切过去才拉
+  var _ldrFbWin = 'all';
+  function _ldrFbWinPaint() {
+    var $w = document.getElementById('qqq-ldr-fbw');
+    if (!$w) return;
+    for (var i = 0; i < $w.children.length; i++) {
+      var on = $w.children[i].getAttribute('data-fbw') === _ldrFbWin;
+      $w.children[i].style.color = on ? '#b58900' : 'inherit';
+      $w.children[i].style.opacity = on ? '1' : '0.45';
+      $w.children[i].style.background = on ? 'rgba(181,137,0,0.12)' : 'transparent';
+    }
+  }
+  function _ldrFbRender(allowFetch) {
+    var $fb = document.getElementById('qqq-ldr-freebie');
+    if (!$fb) return;
+    if (_ldrFbWin === '30d') {
+      var c30 = _ldrCache && _ldrCache.freebie30;
+      if (c30 && c30.data) {
+        $fb.innerHTML = _ldrBuildFreebieRows(c30.data);
+        if (allowFetch && Date.now() - c30.ts > 30 * 60 * 1000 && !_ldrFetching) _ldrFetch(true);
+      } else {
+        $fb.innerHTML = _ldrLoadHtml();
+        if (allowFetch && !_ldrFetching) _ldrFetch(false);
+      }
+      return;
+    }
+    var c = _ldrCache && _ldrCache.freebie;
+    $fb.innerHTML = (c && c.data) ? _ldrBuildFreebieRows(c.data) : _ldrLoadHtml();
+  }
+  function _ldrFbErr() {
+    if (_ldrFbWin !== '30d') return;
+    if (_ldrCache && _ldrCache.freebie30) return;
+    var $fb = document.getElementById('qqq-ldr-freebie');
+    if ($fb) $fb.innerHTML = _ldrErrHtml();
+  }
+  function _ldrFbSetWin(w) {
+    w = (w === '30d') ? '30d' : 'all';
+    if (_ldrFbWin === w) return;
+    _ldrFbWin = w;
+    try { localStorage.setItem('qqq.ldr.fbw', w); } catch (e) { }
+    _ldrFbWinPaint();
+    _ldrFbRender(true);
   }
 
   // ★ 白嫖榜 hover 拆行（4.5.0i 唯一口径）：白嫖值 = 领到的 − 换特权 + 省下的
@@ -722,6 +767,7 @@
     var mint = parseFloat(t.getAttribute('data-fbm')) || 0;
     var saved = parseFloat(t.getAttribute('data-fbs')) || 0;
     var nonai = parseFloat(t.getAttribute('data-fbn')) || 0;
+    var dline = parseFloat(t.getAttribute('data-fbd')) || 0;   // 其中 D 线不限量（⊆ 省下的）
     if (nonai > mint) nonai = mint;   // min(铸币, 非AI支出)：免费 ge 换特权至多扣掉领到的那些
     if (!_$ldrFbTip) {
       _$ldrFbTip = document.createElement('div');
@@ -734,7 +780,9 @@
     var h = '<div style="color:#859900;font-weight:bold;">' + _i18('login.lbr.fbTotal', '白嫖值') + ' ' + total.toFixed(2) + ' ge</div>';
     h += row(_i18('login.lbr.fbMint', '领到的'), '+ ' + mint.toFixed(2) + ' ge');
     h += row(_i18('login.lbr.fbSaved', '省下的'), '+ ' + saved.toFixed(2) + ' ge');
+    if (dline > 0) h += row(_i18('login.lbr.fbDline', '其中 D 线不限量'), '+ ' + dline.toFixed(2) + ' ge');
     if (nonai > 0) h += row(_i18('login.lbr.fbNonAi', '换特权'), '− ' + nonai.toFixed(2) + ' ge');
+    h += '<div style="margin-top:4px;padding-top:4px;border-top:1px solid rgba(147,161,161,0.28);font-size:11px;opacity:0.75;">' + _i18('login.lbr.fbNote', '平台白给你的总量 = 领到的 − 换特权 + 省下的') + '</div>';
     _$ldrFbTip.innerHTML = h;
     _$ldrFbTip.style.display = '';
     var rect = t.getBoundingClientRect();
@@ -873,38 +921,39 @@
     if (_ldrFetching) return;
     _ldrFetching = true;
     var token = _authData && _authData.token ? _authData.token : '';
-    var $freebie = document.getElementById('qqq-ldr-freebie');
     var $left = document.getElementById('qqq-ldr-left');
     var $right = document.getElementById('qqq-ldr-right');
     var $cur = document.getElementById('qqq-ldr-current');
     var $curMe = document.getElementById('qqq-ldr-current-me');
     var seasonId = _getCurrentSeasonId();
 
-    _apiFetch('/qqq/leaderboard', {
+    _apiFetch('/qqq/leaderboard' + (_ldrFbWin === '30d' ? '?fbw=30d' : ''), {
       headers: { 'Authorization': 'Bearer ' + token }
     }).then(function (r) { return r ? r.json() : null; }).then(function (d) {
       if (d && d.ok) {
-        _ldrCache = {
-          freebie: { data: d.freebie, seasonId: seasonId, ts: Date.now() },
-          all_time: { data: d.all_time, seasonId: seasonId, ts: Date.now() },
-          last_season: { data: d.last_season, seasonId: seasonId, ts: Date.now() },
-          current: { data: d.current, me: d.current_me, seasonId: seasonId, ts: Date.now() }
-        };
+        var nc = _ldrCache || {};
+        nc.freebie = { data: d.freebie, seasonId: seasonId, ts: Date.now() };
+        nc.all_time = { data: d.all_time, seasonId: seasonId, ts: Date.now() };
+        nc.last_season = { data: d.last_season, seasonId: seasonId, ts: Date.now() };
+        nc.current = { data: d.current, me: d.current_me, seasonId: seasonId, ts: Date.now() };
+        if (d.freebie_30) nc.freebie30 = { data: d.freebie_30, seasonId: seasonId, ts: Date.now() };
+        _ldrCache = nc;
         // 非静默模式 OR 面板仍开着 → 渲染
         if (!silent || (_$ldrOverlay && _$ldrOverlay.style.display !== 'none')) {
           _ldrSyncCurSub();
           if ($cur) $cur.innerHTML = _ldrBuildCurrentRows(d.current);
           if ($curMe) $curMe.innerHTML = _ldrBuildCurrentMe(d.current_me);
-          if ($freebie && d.freebie) $freebie.innerHTML = _ldrBuildFreebieRows(d.freebie);
-          else if ($freebie) $freebie.innerHTML = _ldrLoadHtml();
+          _ldrFbRender(false);
           if ($left) $left.innerHTML = _ldrBuildRows(d.all_time);
           if ($right) $right.innerHTML = _ldrBuildRows(d.last_season);
         }
       } else if (!silent) {
         if ($left) $left.innerHTML = _ldrErrHtml();
+        _ldrFbErr();
       }
     }).catch(function () {
       if (!silent && $left) $left.innerHTML = _ldrErrHtml();
+      if (!silent) _ldrFbErr();
     }).finally(function () {
       _ldrFetching = false;
     });
@@ -1029,6 +1078,7 @@
     var $cur = document.getElementById('qqq-ldr-current');
     var $curMe = document.getElementById('qqq-ldr-current-me');
     _$ldrOverlay.style.display = '';
+    _ldrFbWinPaint();
     // ★ F114: 本周榜倒计时/进度条节拍（弹窗开启期间 1s 一跳; 关闭即停）
     if (_ldrCdTimer) { clearInterval(_ldrCdTimer); }
     _ldrCdTimer = setInterval(function () { try { _ldrTickCd(); } catch (e) { } }, 1000);
@@ -1041,7 +1091,7 @@
       // ★ 同赛季命中 → 即时渲染缓存，零闪烁
       if ($cur) $cur.innerHTML = _ldrBuildCurrentRows(_ldrCache.current ? _ldrCache.current.data : null);
       if ($curMe) $curMe.innerHTML = _ldrBuildCurrentMe(_ldrCache.current ? _ldrCache.current.me : null);
-      if ($freebie && _ldrCache.freebie) $freebie.innerHTML = _ldrBuildFreebieRows(_ldrCache.freebie.data);
+      _ldrFbRender(true);
       if ($left) $left.innerHTML = _ldrBuildRows(_ldrCache.all_time.data);
       if ($right) $right.innerHTML = _ldrBuildRows(_ldrCache.last_season.data);
       // 三榜超过 30 分钟 / 本周竞技榜超过 60 秒 → 后台静默刷新
@@ -1064,6 +1114,7 @@
   function _initLdr() {
     if (_ldrInited) return;
     _ldrInited = true;
+    try { if (localStorage.getItem('qqq.ldr.fbw') === '30d') _ldrFbWin = '30d'; } catch (e) { }
     var isDark = document.documentElement.getAttribute('data-theme') === 'dark';
     var bg = isDark ? '#1e1e1e' : '#fdf6e3';
     var border = isDark ? '#333' : '#d3c6aa';
@@ -1083,7 +1134,11 @@
       '</div>' +
       '<div style="display:flex;min-height:300px;">' +
       '<div style="flex:1;padding:10px 12px;border-right:1px solid ' + border + ';">' +
-      '<div style="font-size:13px;font-weight:bold;color:' + titleClr + ';margin-bottom:8px;">' + _qIco('gift') + _i18('login.lbr.freebie', '白嫖榜') + '</div>' +
+      '<div style="display:flex;align-items:center;font-size:13px;font-weight:bold;color:' + titleClr + ';margin-bottom:8px;">' + _qIco('gift') + _i18('login.lbr.freebie', '白嫖榜') +
+      '<span id="qqq-ldr-fbw" style="margin-left:auto;font-size:10.5px;font-weight:normal;white-space:nowrap;display:flex;gap:2px;">' +
+      '<span data-fbw="all" style="cursor:pointer;padding:1px 5px;border-radius:3px;">' + _i18('login.lbr.fbAll', '全部') + '</span>' +
+      '<span data-fbw="30d" style="cursor:pointer;padding:1px 5px;border-radius:3px;">' + _i18('login.lbr.fb30', '近 30 天') + '</span>' +
+      '</span></div>' +
       '<div id="qqq-ldr-freebie"></div></div>' +
       '<div style="flex:1;padding:10px 12px;border-right:1px solid ' + border + ';">' +
       '<div style="font-size:13px;font-weight:bold;color:' + titleClr + ';margin-bottom:8px;">' + _qIco('trophy') + _i18('login.lbr.allTime', '历史总排行') + '</div>' +
@@ -1106,6 +1161,14 @@
     if ($fbList) {
       $fbList.addEventListener('mouseover', _ldrFbTipShow);
       $fbList.addEventListener('mouseout', _ldrFbTipHide);
+    }
+    var $fbw = document.getElementById('qqq-ldr-fbw');
+    if ($fbw) {
+      $fbw.addEventListener('click', function (e) {
+        var t = e.target && e.target.closest ? e.target.closest('[data-fbw]') : null;
+        if (t) _ldrFbSetWin(t.getAttribute('data-fbw'));
+      });
+      _ldrFbWinPaint();
     }
     // 支出列 hover 拆行（四列同挂——绑定在面板体上，列表重绘不用重绑）
     if (_$ldrPanel) { _$ldrPanel.addEventListener('mouseover', _ldrSpTipShow); _$ldrPanel.addEventListener('mouseout', _ldrSpTipHide); }

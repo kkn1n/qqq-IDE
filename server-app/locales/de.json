@@ -703,6 +703,10 @@
             "fbMint": "Erhalten",
             "fbSaved": "Ersparnis",
             "fbNonAi": "Privilegien wechseln",
+            "fbDline": "davon D-Linie unbegrenzt",
+            "fbAll": "Alle",
+            "fb30": "Letzte 30 Tage",
+            "fbNote": "Gratiswert = erhalten − Privilegien + gespart",
             "spend": "Ausgaben",
             "spendAi": "AI-Verbrauch",
             "spendCard": "Karte"

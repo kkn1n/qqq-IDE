@@ -230,21 +230,21 @@ body{font-family:system-ui,-apple-system,sans-serif,Segoe UI Emoji,Apple Color E
 [data-theme="dark"] .msg-ai-copy.copied{color:#b8d68a}
 /* ── 朗读钮（提问气泡右上 / 动作行内；同网格同笔触同尺寸，唯一图标真源 qqq-icons act-speak）── */
 .msg-user-speak{position:sticky;top:50%;transform:translateY(-50%);float:right;width:22px;height:22px;font-size:14px;display:flex;align-items:center;justify-content:center;border-radius:3px;cursor:pointer;opacity:0;transition:opacity .15s;color:#a08080;z-index:2}
-.msg-user:hover .msg-user-speak,.msg-user-speak.sp-on,.msg-user-speak.sp-load{opacity:1}
+.msg-user:hover .msg-user-speak,.msg-user-speak.sp-on,.msg-user-speak.sp-load,.msg-user-speak.sp-wait{opacity:1}
 .msg-user-speak:hover{background:rgba(0,0,0,0.06);color:#705050}
-.msg-user-speak.sp-on{color:#8a6d3b}
+.msg-user-speak.sp-on,.msg-user-speak.sp-wait{color:#8a6d3b}
 [data-theme="dark"] .msg-user-speak{color:#b09090}
 [data-theme="dark"] .msg-user-speak:hover{background:rgba(255,255,255,0.08);color:#d0b0b0}
-[data-theme="dark"] .msg-user-speak.sp-on{color:#d8c08a}
+[data-theme="dark"] .msg-user-speak.sp-on,[data-theme="dark"] .msg-user-speak.sp-wait{color:#d8c08a}
 .msg-user-speak .qqi{-webkit-mask-image:var(--qqq-m-bold);mask-image:var(--qqq-m-bold)}
 .msg-ai-speak{width:26px;height:26px;font-size:26px;display:inline-flex;align-items:center;justify-content:center;border-radius:0;cursor:pointer;color:rgba(0,0,0,0.16);flex-shrink:0;transition:color .15s}
 .msg-ai-speak:hover{color:rgba(0,0,0,0.65)}
 .msg-ai-speak:hover .qqi{-webkit-mask-image:var(--qqq-m-bold);mask-image:var(--qqq-m-bold)}
-.msg-ai-speak.sp-on,.msg-ai-speak.sp-load{color:rgba(0,0,0,0.55)}
+.msg-ai-speak.sp-on,.msg-ai-speak.sp-load,.msg-ai-speak.sp-wait{color:rgba(0,0,0,0.55)}
 [data-theme="dark"] .msg-ai-speak{color:rgba(255,255,255,0.18)}
 [data-theme="dark"] .msg-ai-speak:hover{color:rgba(255,255,255,0.75)}
-[data-theme="dark"] .msg-ai-speak.sp-on,[data-theme="dark"] .msg-ai-speak.sp-load{color:rgba(255,255,255,0.6)}
-.msg-user-speak.sp-load,.msg-ai-speak.sp-load{animation:sp-pulse 1.1s ease-in-out infinite}
+[data-theme="dark"] .msg-ai-speak.sp-on,[data-theme="dark"] .msg-ai-speak.sp-load,[data-theme="dark"] .msg-ai-speak.sp-wait{color:rgba(255,255,255,0.6)}
+.msg-user-speak.sp-load,.msg-ai-speak.sp-load,.msg-user-speak.sp-wait,.msg-ai-speak.sp-wait{animation:sp-pulse 1.1s ease-in-out infinite}
 @keyframes sp-pulse{0%,100%{opacity:.4}50%{opacity:1}}
 /* 语速条（只在朗读进行中露出） */
 #speak-bar{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);display:none;align-items:center;gap:6px;padding:4px 10px;background:var(--background-color,#fdf6e3);border:1px solid var(--border-color,#d3c6aa);border-radius:5px;box-shadow:0 6px 20px rgba(0,0,0,.18);font-size:13px;color:var(--text-primary,#656360);z-index:9500}
@@ -254,6 +254,10 @@ body{font-family:system-ui,-apple-system,sans-serif,Segoe UI Emoji,Apple Color E
 #speak-bar .sp-rate{min-width:38px;text-align:center;cursor:pointer;user-select:none}
 #speak-bar .sp-msg{font-size:12px;opacity:.8}
 #speak-bar .sp-msg.err{color:#c0392b;opacity:1}
+/* 跟读高亮（CSS Custom Highlight API：不改 DOM）——当前跟读段淡底，已读部分 = 同 ::selection 的郁金香黄+黑字（进度边界就是“读到哪里”） */
+::highlight(qqq-sp-sent){background-color:rgba(255,211,1,.20)}
+[data-theme="dark"] ::highlight(qqq-sp-sent){background-color:rgba(255,211,1,.16)}
+::highlight(qqq-sp-read){background-color:#ffd301;color:#000}
 
 /* ═══ 分享面板（样式唯一真源；panel-share.js 只建 DOM，不注入样式）
    ★ 圆角阶铁律（三档，禁自选）：弹框 6px（= 上下文背包卡片 .ctx-bd-wrap）· 预览卡/列表行 5px（= 背包条目 .bk-card）· 输入/按钮/标签/代码块/图 3px（= 背包控件）。
@@ -547,7 +551,7 @@ a.msg-err-recovery-light{display:inline-block;font-size:18px;color:#fff;animatio
 #input-limit-warn{display:none;background:var(--red);color:#fff;font-size:13px;font-weight:700;padding:8px 12px;border-radius:4px;text-align:center;animation:_warnPulse .6s infinite alternate}@keyframes _warnPulse{from{opacity:1}to{opacity:.7}}
 #input-limit-warn.show{display:block}
 #input::placeholder{color:var(--base01);opacity:.5}
-#btn-row{display:flex;gap:4px;align-items:center;flex-wrap:nowrap;overflow-x:hidden;margin-left:-3px}
+#btn-row{display:flex;gap:4px;align-items:center;flex-wrap:nowrap;overflow-x:hidden;overflow-y:hidden;margin-left:-3px}
 #btn-row button{background:var(--card-bg);color:var(--text-primary);border:1px solid var(--border-color);border-radius:4px;padding:3px 7px;font-size:12px;height:25px;white-space:nowrap;flex-shrink:0}
 #btn-row button:hover{background:var(--base3)}
 #btn-row button:disabled{opacity:.3;}
@@ -573,16 +577,7 @@ a.msg-err-recovery-light{display:inline-block;font-size:18px;color:#fff;animatio
 #btn-row .tier-btn:hover{background:var(--base3)}
 #btn-row .tier-btn.sel{background:var(--red);color:#fff;font-weight:800;font-size:12px}
 .tier-bar{display:flex;gap:3px}
-/* ── dz 区表面皮（2027-01-02）：ui.surfaces.tier 的签名文档挂载点——有皮时整格换成 <iframe sandbox="">（无脚本），
-   热区 / 活数由主窗 activity-strip 的同一个 fillDoc 叠在父层（.dz-doc 内）；没皮/失败 → 内置按钮原样（只切显隐）── */
-.dz-doc{display:none;position:relative;flex:0 0 auto;height:25px}
-.tier-group.dz-doc-on>.dz-doc{display:block}
-.tier-group.dz-doc-on>*:not(.dz-doc){display:none!important}
-.dz-doc .qqq-act-doc-frame{display:block;width:100%;height:100%;border:0;background:transparent}
-#btn-row .dz-doc .qqq-act-doc-hit{background:transparent;border:0;padding:0;border-radius:3px;cursor:pointer}
-#btn-row .dz-doc .qqq-act-doc-hit:hover{background:rgba(128,128,128,.14)}
-.dz-doc .qqq-act-doc-live{position:absolute;display:flex;align-items:center;justify-content:center;color:var(--text-primary);font-size:12px;line-height:1;white-space:nowrap;overflow:hidden;pointer-events:none}
-.dz-doc .qqq-act-doc-veil{background:rgba(17,19,26,.62);border-radius:2px}
+
 /* ★ D 线（赞助证明不限量）—— dz 区 D 按钮：未生效 D{券数} / 生效中 D{剩余分钟}+细虚线滚动 */
 #btn-row #tier-d{width:42px;padding:0 2px;font-size:12px;font-weight:600;letter-spacing:-0.2px;white-space:nowrap;overflow:hidden}
 #btn-row #tier-d.sm{font-size:9px;letter-spacing:-0.5px}

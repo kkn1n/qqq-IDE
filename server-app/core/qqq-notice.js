@@ -582,6 +582,7 @@
     // 启动：acks 加载 → 拉取 → 30min 周期
     _loadAcks(function () {
         _refresh();
-        setInterval(_refresh, REFRESH_MS);
+        // 隐藏窗零请求（静态文件 30min 一拍，后台窗口不用跟着打）
+        setInterval(function () { if (!document.hidden) _refresh(); }, REFRESH_MS);
     });
 })();

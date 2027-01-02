@@ -179,6 +179,92 @@ async function _saveFloorVerified(questId, ag, floorNum) {
     return false;
 }
 
+// ═══ 楼层图片收养（2027-01-02）═══
+//   AI 常把自绘截图落在 {项目}/_qqq/tmp（临时区：7d 宽限 / 30d 年龄 / 水压更短，还常被清理命令删）。
+//   楼层一旦引用了它，那张图就是历史资产的一部分，不能随临时区一起消失——
+//   否则 hover 的 mem 复制失败、file 复制出死路径（粘不出、kope-a 不出卡片）、刷新后图被 onerror 藏掉。
+//   落盘前：把 ai_html / conversation 里指向 _qqq/tmp 的本地图片搬进本楼层目录（img_ref_<原名>），
+//   并把引用改写到新路径。只认 _qqq/tmp（其它位置本就耐久，不复制）；改写后不再指向 tmp → 下次落盘早退。
+async function _adoptFloorTmpImages(floorPayload) {
+    try {
+        if (!floorPayload) return;
+        var fDir = String(floorPayload._fDir || '');
+        if (!fDir) return;
+        var html = String(floorPayload.ai_html || '');
+        var conv = floorPayload.conversation || [];
+        var _hasTmp = html.indexOf('_qqq/tmp/') >= 0 || html.indexOf('_qqq\\tmp\\') >= 0;
+        for (var _ci = 0; !_hasTmp && _ci < conv.length; _ci++) {
+            var _cc = conv[_ci] && conv[_ci].content;
+            if (typeof _cc === 'string' && _cc.indexOf('_qqq/tmp/') >= 0) _hasTmp = true;
+        }
+        if (!_hasTmp) return;
+
+        var b = _getBridge();
+        if (!b || !b.fs || !b.fs.copyFile || typeof window.qqqFileUrl !== 'function') return;
+
+        // 抓出所有「本地图片 file URL」（同一张可能既在 ai_html 又在正文）→ 去重
+        var urlRe = /file:\/\/\/[^"'<>\n]+?\.(?:png|jpe?g|gif|webp|bmp|svg)/gi;
+        var urls = [], seen = {};
+        function _scan(s) {
+            var m; urlRe.lastIndex = 0;
+            while ((m = urlRe.exec(s))) {
+                var u = m[0];
+                if (seen[u]) continue;
+                seen[u] = 1;
+                urls.push(u);
+            }
+        }
+        if (html) _scan(html);
+        for (var i = 0; i < conv.length; i++) { if (conv[i] && typeof conv[i].content === 'string') _scan(conv[i].content); }
+        if (!urls.length) return;
+
+        var sep = fDir.indexOf('\\') >= 0 ? '\\' : '/';
+        var fBase = fDir.replace(/[\\/]+$/, '');
+        var map = {}, adopted = 0;
+        for (var ui = 0; ui < urls.length; ui++) {
+            var u = urls[ui];
+            if (u.indexOf('_qqq/tmp/') < 0) continue;          // 只收养临时区
+            var p = window.qqqFilePathFromUrl(u);
+            if (!p) continue;
+            var base = (p.replace(/\\/g, '/').split('/').pop() || 'image.png').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_');
+            if (!base) base = 'image.png';
+            var cand = fBase + sep + 'img_ref_' + base;
+            var dest = '', ex = false;
+            try { ex = !!(await b.fs.exists(cand)); } catch (_) { ex = false; }
+            if (ex) {
+                dest = cand;                                   // 已收养过（幂等重入）
+            } else {
+                var srcEx = false;
+                try { srcEx = !!(await b.fs.exists(p)); } catch (_) { srcEx = false; }
+                if (!srcEx) continue;                            // 源文件已不在 → 无从收养（保留原引用）
+                try {
+                    var r = await b.fs.copyFile(p, cand);
+                    if (r === false || r == null) continue;
+                    dest = (typeof r === 'string' && r) ? r : cand;
+                } catch (_) { continue; }                          // 单张失败 → 保留原引用（不损内容）
+            }
+            map[u] = window.qqqFileUrl(dest);
+            adopted++;
+        }
+        if (!adopted) return;
+
+        function _rewrite(s) {
+            for (var k in map) { if (Object.prototype.hasOwnProperty.call(map, k)) s = s.split(k).join(map[k]); }
+            return s;
+        }
+        if (html) {
+            var nh = _rewrite(html);
+            if (nh !== html) floorPayload.ai_html = nh;
+        }
+        for (var j = 0; j < conv.length; j++) {
+            var cm = conv[j];
+            if (!cm || typeof cm.content !== 'string') continue;
+            var nw = _rewrite(cm.content);
+            if (nw !== cm.content) cm.content = nw;            // 就地改：conversation 多条引用同一对象 → 内存与落盘一致
+        }
+    } catch (_) { }
+}
+
 async function _saveAgentQuestData(questId, ag, floorNum, opts) {
     if (!questId || !ag) return;
     if (!floorNum) floorNum = ag._currentFloorNum;
@@ -280,6 +366,9 @@ async function _saveAgentQuestData(questId, ag, floorNum, opts) {
             } catch (_a4Err) { console.warn('[a4] persist failed:', _a4Err); }
         }
 
+        // ★ 楼层图片收养：_qqq/tmp 是临时区（随时被清）——被楼层引用的图落盘前搬进楼层目录（详函数头）
+        try { await _adoptFloorTmpImages(floorPayload); } catch (_adoptErr) { }
+
         var _sfOk = true;
         try { _sfOk = (await questStore.saveFloor(questId, floorNum, floorPayload)) !== false; } catch (_sfErr) { _sfOk = false; }
         if (!_sfOk && !(ag._floorSaveWarned && ag._floorSaveWarned[floorNum])) {

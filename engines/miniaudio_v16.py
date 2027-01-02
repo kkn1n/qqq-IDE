@@ -2480,24 +2480,49 @@ class UltraFastConcurrentSFX:
         self._dispatch_thread.start()
         self._start_watchdog()
 
-    def play(self, path: str, volume: float = 1.0, done=None, fail=None):
-        """入队一声。done=播完回调；fail=失败回调(原因字符串)：解码失败 / 设备打不开。"""
+    def play(self, path: str, volume: float = 1.0, done=None, fail=None, tag=None):
+        """入队一声。done=播完回调；fail=失败回调(原因字符串)：解码失败 / 设备打不开。
+        tag=调用方标识（朗读传 seq），供 progress(tag) 查播放位置。"""
         if not path:
             if fail:
                 try: fail("empty_path")
                 except Exception: pass
             return
         try:
-            self._submit_q.put_nowait((path, float(volume) if volume is not None else 1.0, done, fail))
+            self._submit_q.put_nowait((path, float(volume) if volume is not None else 1.0, done, fail, tag))
         except queue.Full:
             if fail:
                 try: fail("sfx_queue_full")
                 except Exception: pass
 
-    def stop_all(self):
-        """清空全部在播声部（只清 SFX 混合器，不动 music）。"""
+    def progress(self, tag):
+        """该 tag 的声部播放位置 → (已播毫秒, 总毫秒)；不在播（未入队/播完/被清）→ None。"""
+        if tag is None:
+            return None
+        bps = float(self.sample_rate * self.nchannels * 2)   # SIGNED16 → 2 字节/样本
+        if bps <= 0:
+            return None
         with self._voices_lock:
+            for v in self._voices:
+                if v.get("tag") == tag and v["offset"] < v["length"]:
+                    return (v["offset"] * 1000.0 / bps, v["length"] * 1000.0 / bps)
+        return None
+
+    def stop_all(self):
+        """清空全部在播声部（只清 SFX 混合器，不动 music）。
+        ★ 被清的声部逐个回告 fail("stopped")：朗读方在等 speech_done，静默清声部 = 永远等不到
+        （上层只能等到超时报错，还会误报成「音频设备不可用」）。"""
+        with self._voices_lock:
+            dropped = self._voices
             self._voices = []
+        for v in dropped:
+            if v["offset"] < v["length"]:
+                cb = v.get("fail")
+                if cb is not None:
+                    try:
+                        cb("stopped")
+                    except Exception:
+                        pass
 
     def prime(self, paths):
         for p in paths:
@@ -2546,11 +2571,12 @@ class UltraFastConcurrentSFX:
                 path, vol = item[0], item[1]
                 done = item[2] if len(item) > 2 else None
                 fail = item[3] if len(item) > 3 else None
+                tag = item[4] if len(item) > 4 else None
             else:
-                path, vol, done, fail = item, 1.0, None, None
-            self._add_voice(path, vol, done, fail)
+                path, vol, done, fail, tag = item, 1.0, None, None, None
+            self._add_voice(path, vol, done, fail, tag)
 
-    def _add_voice(self, path, volume=1.0, done=None, fail=None):
+    def _add_voice(self, path, volume=1.0, done=None, fail=None, tag=None):
         cached = self._decode_cache(path)
         if not cached:
             if fail:
@@ -2558,7 +2584,7 @@ class UltraFastConcurrentSFX:
                 except Exception: pass
             return
         pcm_bytes, duration = cached
-        voice = {"pcm": pcm_bytes, "offset": 0, "length": len(pcm_bytes), "volume": max(0.0, min(1.0, float(volume))), "done": done}
+        voice = {"pcm": pcm_bytes, "offset": 0, "length": len(pcm_bytes), "volume": max(0.0, min(1.0, float(volume))), "done": done, "fail": fail, "tag": tag}
         with self._voices_lock:
             # ★ Limit concurrent voices to prevent memory bloat
             if len(self._voices) >= self._max_voices:

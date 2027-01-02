@@ -703,6 +703,10 @@
             "fbMint": "Claimed",
             "fbSaved": "Saved",
             "fbNonAi": "Exchange Privileges",
+            "fbDline": "of which D-line unlimited",
+            "fbAll": "All",
+            "fb30": "Last 30d",
+            "fbNote": "Free value from us = claimed − privileges + saved",
             "spend": "Spend",
             "spendAi": "AI usage",
             "spendCard": "Card"

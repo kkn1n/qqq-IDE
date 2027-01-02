@@ -1092,11 +1092,11 @@ export class TtsService {
         }
         for (const s of segs) this._bgUpgrade(s.lang);
 
-        const groups: { def: ModelDef; callLang: string; text: string }[] = [];
+        const groups: { def: ModelDef; callLang: string; text: string; lang: string }[] = [];
         for (const c of chosen) {
             const g = groups[groups.length - 1];
             if (g && g.def === c.def && g.callLang === c.callLang) g.text += c.text;
-            else groups.push({ def: c.def, callLang: c.callLang, text: c.text });
+            else groups.push({ def: c.def, callLang: c.callLang, text: c.text, lang: c.lang });
         }
 
         const cores = (os.cpus() || []).length || 2;
@@ -1108,13 +1108,20 @@ export class TtsService {
             return bad;
         }
         const wavs = parts.map(p => p.wav as string);
+        // 逐段实测吋长：渲染层拿它把「播放位置 → 文本位置」插值（各语种段速率不同，必须逐段）
+        const partInfo: { lang: string; chars: number; ms: number }[] = [];
+        for (let i = 0; i < groups.length; i++) {
+            partInfo.push({ lang: groups[i].lang, chars: groups[i].text.length, ms: _wavDurationMs(wavs[i]) });
+        }
         let out = wavs[0];
+        let gapMs = 0;
         if (wavs.length === 1) {
             const w = readWav(out);
             if (w) { boostLoudness(w.samples, w.sr); writeWav16(out, w.sr, w.samples); }
         } else {
             out = this._wavPath();
-            const ok = mergeWavs(wavs, out);
+            gapMs = 120;
+            const ok = mergeWavs(wavs, out, gapMs);
             for (const p of wavs) _rmrf(p);
             if (!ok) { _rmrf(out); return { ok: false, code: 'merge_failed' }; }
         }
@@ -1125,6 +1132,7 @@ export class TtsService {
             lang: segs.length === 1 ? segs[0].lang : 'mix',
             langs: langs,
             voice: parts.length === 1 ? parts[0].voice : 'mix',
+            parts: partInfo, gapMs: gapMs,
         };
     }
 

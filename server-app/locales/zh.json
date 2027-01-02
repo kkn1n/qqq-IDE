@@ -703,6 +703,10 @@
             "fbMint": "领到的",
             "fbSaved": "省下的",
             "fbNonAi": "换特权",
+            "fbDline": "其中 D 线不限量",
+            "fbAll": "全部",
+            "fb30": "近 30 天",
+            "fbNote": "平台白给你的总量 = 领到的 − 换特权 + 省下的",
             "spend": "支出",
             "spendAi": "AI 消费",
             "spendCard": "卡支出"

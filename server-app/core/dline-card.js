@@ -9,6 +9,10 @@
 // 数据（唯一真理 = 服务端）：
 //   GET  /api/qqqide/voucher         → {voucher:{count,active,...}, balance_wge}
 //   POST /api/qqqide/voucher/redeem  → 1 ge + 1 券 → +60 分钟（可连续累加）
+// ★ 券状态单点（2027-01-02）：平时跟着活动清单的 60s 轮询下来（ui.voucher）→ 本文件 feed() 收下
+//   并广播给三个面板；面板不再各自 30s 轮一遍（旧写法 3 × 2 = 6 次/分钟/窗口，全站 ~6.5k 次/天）。
+//   面板只在开机 / 倒计时到点 / 回前台时 postMessage {type:'qqq-dline-ask'} 来问一句。
+//   老服务端（ui 不带 voucher）→ ensureFallback() 启 120s 兑底轮询。
 // 皮（表面皮 surface，2027-01-01）：服务端 ui.surfaces.dline 给一份签名文档时，整张卡画在
 //   <iframe sandbox="">（无脚本）里；活数（券数 / 原因）与热区（是 / 取消）由本文件按百分比叠上去
 //   （activity-strip.js 的同一套文档挂载器）。逻辑（取数 / 兑换 / 回投面板）仍在客户端，文档只画。
@@ -33,6 +37,8 @@
   var _err = '';         // 本次兑换失败原因（券/余额不足之外的服务端原因）
   var _doc = false;      // 这次打开用的是表面皮文档
   var _docSync = null;   // 表面皮活数刷新（由 activity-strip 的文档挂载器给）
+  var _vAt = 0;          // 最近一次拿到服务端券状态的时刻（毫秒）
+  var _fbTimer = null;   // 老服务端兑底轮询（ui 不带 voucher 时才启）
 
   function token() {
     try { return (window.qqqLogin && window.qqqLogin.getAuthToken && window.qqqLogin.getAuthToken()) || ''; } catch (e) { return ''; }
@@ -173,7 +179,7 @@
     if (!token()) { toast('请先登录', 'warning'); return; }
     ensureOverlay();
     _srcW = srcWin || null;
-    _v = null; _busy = false; _err = ''; _open = true; _doc = false; _docSync = null;
+    _busy = false; _err = ''; _open = true; _doc = false; _docSync = null;   // 不清 _v：活动清单喂的券数先把卡画对，再拉余额
     _ov.style.display = '';
     var s = surface();
     if (s && s.doc && s.doc.url && docBridge()) { openDoc(s); } else { buildLegacy(); }
@@ -194,16 +200,59 @@
     if (_ov) _ov.style.display = 'none';
   }
 
-  // 成交后：源面板选中 D；其余面板只同步券数/生效态
-  function notify(v, src) {
-    if (src) { try { src.postMessage({ type: 'qqq-dline-redeemed', voucher: v }, '*'); } catch (e) { } }
+  function panelWindows(skip) {
+    var out = [];
     for (var i = 0; i < PANEL_ZONES.length; i++) {
       var z = document.getElementById(PANEL_ZONES[i]);
       var fr = z ? z.querySelector('iframe') : null;
       var w = fr && fr.contentWindow;
-      if (!w || w === src) continue;
-      try { w.postMessage({ type: 'qqq-dline-voucher', voucher: v }, '*'); } catch (e) { }
+      if (w && w !== skip) out.push(w);
     }
+    return out;
+  }
+  // 三个面板唯一的券状态下发口
+  function broadcast(v, skip) {
+    if (!v) return;
+    var ws = panelWindows(skip);
+    for (var i = 0; i < ws.length; i++) {
+      try { ws[i].postMessage({ type: 'qqq-dline-voucher', voucher: v }, '*'); } catch (e) { }
+    }
+  }
+  // 成交后：源面板选中 D；其余面板只同步券数/生效态
+  function notify(v, src) {
+    if (src) { try { src.postMessage({ type: 'qqq-dline-redeemed', voucher: v }, '*'); } catch (e) { } }
+    broadcast(v, src);
+  }
+
+  // ── 券状态单点收放（活动清单 → 本窗 → 面板）──────────────────────────
+  function feed(v) {                 // 活动清单带下来的 ui.voucher
+    if (!v) return;
+    if (_fbTimer) { clearInterval(_fbTimer); _fbTimer = null; }
+    _vAt = Date.now();
+    _v = v;
+    broadcast(v);
+    if (_open) paint();
+  }
+  // 老服务端（activity 不带 voucher）：本窗自己 120s 拉一次，语义与 feed 相同
+  function ensureFallback() {
+    if (_fbTimer || !token()) return;
+    if (Date.now() - _vAt > 60000) refresh(true);
+    _fbTimer = setInterval(function () { if (!document.hidden) refresh(true); }, 120000);
+  }
+  function refresh(force) {          // 显式拉一次（面板来问 / 到期对账 / 老服务端兑底）
+    if (!token()) return Promise.resolve(null);
+    if (!force && _v && Date.now() - _vAt < 45000) { broadcast(_v); return Promise.resolve(_v); }
+    return api('/qqqide/voucher').then(function (j) {
+      if (j && j.ok && j.voucher) {
+        var v = j.voucher;
+        if (typeof j.balance_wge === 'number') v.balance_wge = j.balance_wge;
+        _vAt = Date.now();
+        _v = v;
+        broadcast(v);
+        if (_open) paint();
+      }
+      return _v;
+    });
   }
 
   function redeem() {
@@ -235,12 +284,22 @@
   }
 
   window.addEventListener('message', function (e) {
-    if (!e.data || e.data.type !== 'qqq-dline-card') return;
+    var d = e.data;
+    if (!d) return;
+    if (d.type === 'qqq-dline-ask') {       // 面板开机 / 倒计时到点 / 回前台来问一句
+      if (!d.force && _v && Date.now() - _vAt < 45000) {
+        try { e.source.postMessage({ type: 'qqq-dline-voucher', voucher: _v }, '*'); } catch (err) { }
+      } else {
+        refresh(true);
+      }
+      return;
+    }
+    if (d.type !== 'qqq-dline-card') return;
     open(e.source);
   });
   window.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && _open) close();
   });
 
-  window.qqqDLineCard = { open: open, close: close };
+  window.qqqDLineCard = { open: open, close: close, feed: feed, ensureFallback: ensureFallback, refresh: refresh };
 })();

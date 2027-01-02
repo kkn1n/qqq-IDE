@@ -703,6 +703,10 @@
             "fbMint": "Recebido",
             "fbSaved": "Economizado",
             "fbNonAi": "Trocar privilégios",
+            "fbDline": "dos quais linha D ilimitada",
+            "fbAll": "Tudo",
+            "fb30": "Últimos 30 dias",
+            "fbNote": "Valor grátis = recebido − vantagens + economizado",
             "spend": "Gasto",
             "spendAi": "Consumo IA",
             "spendCard": "Cartão"

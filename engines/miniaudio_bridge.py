@@ -24,6 +24,7 @@
 #   stop_all                               -> {ok: true}
 #   stop_music                             -> {ok: true}
 #   stop_clipboard                         -> {ok: true}
+#   speak / speak_stop                     -> 朗读（见 handle；事件 speech_done / speech_error / speech_progress）
 # ============================================================================
 
 import sys
@@ -292,6 +293,34 @@ def _stop_music_impl():
     return {"ok": True}
 
 
+def _start_speech_progress(sfx, seq):
+    """按声部真实播放位置推 speech_progress（~7 次/秒）。
+    声部终结（播完 / 被 stop_all 清掉 / 设备失败）即自行退出——不依赖调用方收尾。"""
+    def _run():
+        waited = 0.0
+        seen = False
+        last = -1.0
+        while True:
+            time.sleep(0.14)
+            try:
+                pr = sfx.progress(seq)
+            except Exception:
+                return
+            if pr is None:
+                if seen:
+                    return                        # 播完了 / 被清掉
+                waited += 0.14
+                if waited > 8.0:
+                    return                    # 声部没起来（fail 回调已报错）
+                continue
+            seen = True
+            pos, dur = pr
+            if last < 0 or pos - last >= 60:
+                last = pos
+                _emit_event({"event": "speech_progress", "seq": seq, "ms": int(pos), "dur": int(dur)})
+    threading.Thread(target=_run, name="speech-progress", daemon=True).start()
+
+
 def handle(msg):
     action = msg.get("action") or ""
     if action == "ping":
@@ -330,6 +359,7 @@ def handle(msg):
         HUB.play_sfx(path, volume)
         return {"ok": True}
     # ★ 朗读：逐块独占 SFX 混合器；声部播完 → speech_done；解码/设备失败 → speech_error（禁静默）
+    #   speech_progress = 声部真实播放位置（跟读高亮用；不靠客户端计时）
     if action == "speak":
         sfx = getattr(HUB, "sfx", None)
         if sfx is None:
@@ -350,7 +380,9 @@ def handle(msg):
         def _fail(err, _seq=seq):
             _emit_event({"event": "speech_error", "seq": _seq, "error": str(err)})
 
-        sfx.play(path, volume, done=_done, fail=_fail)
+        sfx.play(path, volume, done=_done, fail=_fail, tag=seq)
+        if seq is not None:
+            _start_speech_progress(sfx, seq)
         return {"ok": True}
     if action == "speak_stop":
         sfx = getattr(HUB, "sfx", None)

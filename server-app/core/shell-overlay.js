@@ -476,6 +476,22 @@ function bootAiOverlay() {
   function _ovTxAbort() { try { if (_ME) { _ME.txAbort(); } } catch (_) { } }
 
 
+  // 已渲染的 <img> → PNG dataURL：磁盘文件已不在（临时区被清/文件被删）时的兜底——
+  //   像素还在内存里，画面看得见就应该拷得走（与 AI 面板 mem 钮同一机理）
+  function _ovCanvasDataUrl() {
+    try {
+      var img = contentEl.querySelector('img');
+      if (!img || !img.naturalWidth || !img.naturalHeight) return null;
+      var c = document.createElement('canvas');
+      c.width = img.naturalWidth; c.height = img.naturalHeight;
+      var ctx = c.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(img, 0, 0);
+      var du = c.toDataURL('image/png');
+      return (du && du.indexOf('data:image/') === 0) ? du : null;
+    } catch (_) { return null; }
+  }
+
   // 内存 — 图片进剪贴板（图像数据），可直接粘贴到聊天/画布
   // ★ 唯一实现：mem 钮 与 图片模式 Ctrl+C（含被遮 iframe 转发的 Ctrl+C）共用这一处（禁第二套复制）
   function _ovMemCopy() {
@@ -483,12 +499,22 @@ function bootAiOverlay() {
     if (!src) { _ovQoast(window._i('shell.overlay.copyFailed', '复制失败'), 'error'); return; }
     var p = _ovLocalPath || _localPathFromSrc(src);
     var payload = p ? { path: p } : (/^data:/i.test(src) ? { dataUrl: src } : null);
-    if (!payload || !bridge || !bridge.clipboard || !bridge.clipboard.writeImage) {
+    if (!bridge || !bridge.clipboard || !bridge.clipboard.writeImage) {
       _ovQoast(window._i('shell.overlay.copyFailed', '复制失败'), 'error'); return;
     }
+    var _okMsg = window._i('shell.overlay.memOk', '图片已进入内存，可直接粘贴');
+    var _byCanvas = function () {
+      var du = _ovCanvasDataUrl();
+      if (!du) { _ovQoast(window._i('shell.overlay.copyFailed', '复制失败'), 'error'); return; }
+      bridge.clipboard.writeImage({ dataUrl: du }).then(function (ok2) {
+        _ovQoast(ok2 ? _okMsg : window._i('shell.overlay.copyFailed', '复制失败'), ok2 ? 'success' : 'error');
+      }).catch(function () { _ovQoast(window._i('shell.overlay.copyFailed', '复制失败'), 'error'); });
+    };
+    if (!payload) { _byCanvas(); return; }
     bridge.clipboard.writeImage(payload).then(function (ok) {
-      _ovQoast(ok ? window._i('shell.overlay.memOk', '图片已进入内存，可直接粘贴') : window._i('shell.overlay.copyFailed', '复制失败'), ok ? 'success' : 'error');
-    }).catch(function () { _ovQoast(window._i('shell.overlay.copyFailed', '复制失败'), 'error'); });
+      if (ok) { _ovQoast(_okMsg, 'success'); return; }
+      _byCanvas();
+    }).catch(_byCanvas);
   }
   memBtn.addEventListener('click', _ovMemCopy);
 
@@ -501,9 +527,26 @@ function bootAiOverlay() {
     if (!bridge || !bridge.clipboard || !bridge.clipboard.writeFiles) {
       _ovQoast(window._i('shell.overlay.copyFailed', '复制失败'), 'error'); return;
     }
+    var _okMsg = window._i('shell.overlay.fileOk', '文件已复制，可直接粘贴');
+    // ★ 磁盘文件已不在 → 屏上像素写回原路径（自愈）再复制文件；原目录不在 → 如实失败
+    var _byCanvas = function () {
+      try {
+        var du = _ovCanvasDataUrl();
+        var b64 = du ? du.slice(du.indexOf(',') + 1) : '';
+        if (!b64 || !bridge.fs || !bridge.fs.writeBase64) { _ovQoast(window._i('shell.overlay.copyFailed', '复制失败'), 'error'); return; }
+        var dir = p.replace(/[\\/][^\\/]*$/, '');
+        Promise.resolve(bridge.fs.exists ? bridge.fs.exists(dir) : true).then(function (dx) {
+          if (dx === false) { _ovQoast(window._i('shell.overlay.copyFailed', '复制失败'), 'error'); return null; }
+          return bridge.fs.writeBase64(p, b64).then(function () { return bridge.clipboard.writeFiles([p]); }).then(function (ok2) {
+            _ovQoast(ok2 ? _okMsg : window._i('shell.overlay.copyFailed', '复制失败'), ok2 ? 'success' : 'error');
+          });
+        }).catch(function () { _ovQoast(window._i('shell.overlay.copyFailed', '复制失败'), 'error'); });
+      } catch (_) { _ovQoast(window._i('shell.overlay.copyFailed', '复制失败'), 'error'); }
+    };
     bridge.clipboard.writeFiles([p]).then(function (ok) {
-      _ovQoast(ok ? window._i('shell.overlay.fileOk', '文件已复制，可直接粘贴') : window._i('shell.overlay.copyFailed', '复制失败'), ok ? 'success' : 'error');
-    }).catch(function () { _ovQoast(window._i('shell.overlay.copyFailed', '复制失败'), 'error'); });
+      if (ok) { _ovQoast(_okMsg, 'success'); return; }
+      _byCanvas();
+    }).catch(_byCanvas);
   });
 
   // 路径 — 复制图片文件路径

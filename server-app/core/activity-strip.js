@@ -41,12 +41,14 @@ function bootActivityStrip(boot) {
 
   var API_BASES = ['https://www.gh555.com/api', 'https://direct-cn.gh555.com/api'];
   var MIN_GAP_MS = 20000;   // 任何自动刷新最密 20s（多窗口广播风暴闸门）
+  var URGENT_GAP_MS = 3000; // 紧急触发（事件/建楼/回前台）也要合并：最密 3s，多的排一次尾随补拉
   var POLL_MS = 120000;     // 服务端没给 ttl 时的默认轮询
 
   var _ui = null;           // {at, ttl, slots:[...]}
   var _skew = 0;            // 服务器时钟 − 本地时钟（ms）
   var _nextAt = 0;          // 最近一个需要重拉的时刻（ms）
   var _pollTimer = 0;
+  var _deferTimer = 0;     // 紧急触发的尾随合并定时器
   var _lastFetch = 0;
   var _inflight = null;
   var _sig = '';            // 槽位内容签名（不变 → 零 DOM 写）
@@ -66,8 +68,7 @@ function bootActivityStrip(boot) {
   var _campaignsWant = null; // 服务端最近一次下发的 ui.campaigns
   var _campOpen = false;     // 正在开一条 campaign（防重入）
   var _campFail = {};        // id → rev：本会话内加载失败过的不再每分钟重试
-  var _surfaces = {};        // 表面皮（ui.surfaces）{dline,tier} —— 既有弹层 / dz 区档位组的换脸
-  var _surfaceCbs = [];      // 表面皮订阅者（AI 面板 dz 区等：主窗拿到新 surfaces 就地重挂）
+  var _surfaces = {};        // 表面皮（ui.surfaces）{dline} —— 既有弹层的换脸（dline-card.js）
 
   // ── 基础 ────────────────────────────────────────────────────────────────
   function lang() {
@@ -183,10 +184,22 @@ function bootActivityStrip(boot) {
     return once();
   }
 
-  function fetchUI(urgent) {
+  // mode: 缺省/false = 轮询；true = 事件触发（过 3s 风暴闸门）；'now' = 用户动作后立即（不排队）
+  function fetchUI(mode) {
     var now = Date.now();
+    var urgent = !!mode;
     if (!urgent && document.hidden) return Promise.resolve(null);       // 隐藏窗零请求
     if (!urgent && now - _lastFetch < MIN_GAP_MS) return Promise.resolve(null);
+    // 紧急触发不得绕过风暴闸门：3s 内再来只排一次尾随补拉（事件风暴不发成一串请求）
+    if (urgent && mode !== 'now' && now - _lastFetch < URGENT_GAP_MS) {
+      if (!_deferTimer) {
+        _deferTimer = setTimeout(function () {
+          _deferTimer = 0;
+          if (!document.hidden) fetchUI('now');   // 隐藏窗零请求（尾随补拉也守）
+        }, URGENT_GAP_MS - (now - _lastFetch));
+      }
+      return _inflight || Promise.resolve(null);
+    }
     if (_inflight) return _inflight;
     _lastFetch = now;
     if (!token()) { applyUI(null); return Promise.resolve(null); }
@@ -206,23 +219,18 @@ function bootActivityStrip(boot) {
     return _inflight;
   }
 
-  // 表面皮变了（ui.surfaces 每次下发）→ 通知订阅者（跨 iframe：AI 面板 dz 区表面皮靠它重挂）
-  function notifySurfaces() {
-    for (var i = 0; i < _surfaceCbs.length; i++) { try { _surfaceCbs[i](); } catch (e) { } }
-  }
-
   function applyUI(ui) {
-    if (!ui || !ui.slots) { _ui = null; _sig = ''; _promoWant = null; _surfaces = {}; notifySurfaces(); render(); return; }
+    if (!ui || !ui.slots) { _ui = null; _sig = ''; _promoWant = null; _surfaces = {}; render(); return; }
     _ui = ui;
     _surfaces = ui.surfaces || {};
-    notifySurfaces();
     _skew = (ui.at ? ui.at * 1000 : Date.now()) - Date.now();
-    var nxt = 0;
+    var nxt = 0, nowMs = Date.now();
     for (var i = 0; i < ui.slots.length; i++) {
       var n = ui.slots[i] && ui.slots[i].next;
       if (n > 0) {
         var ms = n * 1000 - _skew;
-        if (!nxt || ms < nxt) nxt = ms;
+        // 已经到期/已经过去的 next 一律不武装（否则 tick 每秒重拉 = 1 req/s 死循环）→ 交给 60s 轮询
+        if (ms > nowMs + 1000 && (!nxt || ms < nxt)) nxt = ms;
       }
     }
     _nextAt = nxt;
@@ -239,6 +247,13 @@ function bootActivityStrip(boot) {
     maybeShowCampaigns();
     _promoWant = ui.promo || null;
     maybeShowPromo(_promoWant);
+    // D 线券状态（2027-01-02）：跟这条 60s 轮询一起下来 → 主窗单例 hub（dline-card.js）收下并广播三个面板。
+    // 老服务端 ui 里没这个键 → 启用兜底轮询（120s），新服务端永远不走那条。
+    var dh = window.qqqDLineCard;
+    if (dh && dh.feed) {
+      if (ui.voucher) dh.feed(ui.voucher);
+      else if (token() && dh.ensureFallback) dh.ensureFallback();
+    }
   }
 
   // ── 渲染：槽位 ──────────────────────────────────────────────────────────
@@ -957,7 +972,7 @@ function bootActivityStrip(boot) {
         var ui = data.ui || {};
         if (ui.toast) toast(pick(ui.toast.s), ui.toast.type);
         if (ui.card) paintCard(ui.card, null);
-        if (ui.refresh) fetchUI(true);
+        if (ui.refresh) fetchUI('now');
       }).catch(function () {
         if (el && el.tagName === 'BUTTON') { el.disabled = false; el.textContent = oldText; }
         toast('操作失败，请稍后重试', 'error');
@@ -1005,7 +1020,7 @@ function bootActivityStrip(boot) {
         var ui = data.ui || {};
         if (ui.toast) toast(pick(ui.toast.s), ui.toast.type);
         if (ui.card && _modal) paintCard(ui.card, null);
-        if (ui.refresh) fetchUI(true);
+        if (ui.refresh) fetchUI('now');
       })
       .catch(function () { toast('领取失败', 'error'); });
   }
@@ -1363,11 +1378,10 @@ function bootActivityStrip(boot) {
   // 免费时段判定出口（ai-panel 白嫖楼层采集机直调；值为服务器下发 + 本地边界推演，禁本地排班表）
   try { window.__qqqIsFreeWindow = function () { return freeNow(); }; } catch (e) { }
 
-  // 表面皮出口（dline-card.js / AI 面板 dz-surface.js）：取服务端下发的表面皮 + 复用同一个文档挂载器
+  // 表面皮出口（dline-card.js）：取服务端下发的表面皮 + 复用同一个文档挂载器
   //   slot / card / notice = 表面皮热区要用的主窗能力（开活动槽位卡 · 画一张服务端回的卡 · 开通知中心）
   window.qqqActDoc = {
     surface: function (id) { return (_surfaces && _surfaces[id]) || null; },
-    onSurface: function (cb) { if (typeof cb === 'function') _surfaceCbs.push(cb); },
     fill: function (box, info, ctx) { fillDoc(box, info, ctx); return function () { syncDocLive(box); }; },
     sync: syncDocLive,
     slot: function (id) { return openSlotCard(String(id || '')); },
@@ -1408,7 +1422,7 @@ function bootActivityStrip(boot) {
     }
     if (_nextAt && Date.now() >= _nextAt) {
       _nextAt = 0;
-      fetchUI(true);
+      fetchUI('now');
     }
   }
 
@@ -1437,11 +1451,11 @@ function bootActivityStrip(boot) {
     var now = Date.now();
     if (now - _pushLast < 3000) return;
     _pushLast = now;
-    fetchUI(true);
+    fetchUI('now');   // 服务端推送 = 内容真变了 → 不排队，立即拉（它自带 3s 闸门）
   });
   try {
     if (window.qqqLogin && window.qqqLogin.onStateChange) {
-      window.qqqLogin.onStateChange(function () { fetchUI(true); startPoll(); });
+      window.qqqLogin.onStateChange(function () { fetchUI('now'); startPoll(); });
     }
   } catch (e) { }
 

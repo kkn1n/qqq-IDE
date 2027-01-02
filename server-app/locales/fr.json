@@ -703,6 +703,10 @@
             "fbMint": "Reçu",
             "fbSaved": "Économisé",
             "fbNonAi": "Échanger les privilèges",
+            "fbDline": "dont ligne D illimitée",
+            "fbAll": "Tout",
+            "fb30": "30 derniers jours",
+            "fbNote": "Valeur offerte = reçu − privilèges + économisé",
             "spend": "Dépenses",
             "spendAi": "Consommation IA",
             "spendCard": "Carte"

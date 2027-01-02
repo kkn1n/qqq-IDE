@@ -49,6 +49,8 @@ test('_nextLimit：按实测速度算下一块（合成要塞进当前块的播�
     assert.strictEqual(S._nextLimit(60, 40000, 2000), 240);
     // 追不上实时（2s 音频要 4s 合成）→ 上限 240（少起进程，停顿不可避免）
     assert.strictEqual(S._nextLimit(60, 2000, 4000), 240);
+    // 不缩：实测很慢时也保持本块大小（块越小，启动开销摊得越差）
+    assert.strictEqual(S._nextLimit(60, 6100, 6000), 60);
     // 量不到（durMs/wall 缺失）→ 上限
     assert.strictEqual(S._nextLimit(60, 0, 100), 240);
     assert.strictEqual(S._nextLimit(60, 1000, 0), 240);

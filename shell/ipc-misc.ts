@@ -298,8 +298,18 @@ if ($list -and $list.Count -gt 0) {
     //   FileName，实测 ~120ms，快 25 倍）；PowerShell 降为兜底（附重试防剪贴板被短暂占用）。
     ipcMain.handle('qqqide:clipboard:writeFiles', async (_e, paths: string[]) => {
         if (!paths || paths.length === 0) return false;
-        const list = paths.filter((p): p is string => typeof p === 'string' && p.length > 0);
-        if (list.length === 0) return false;
+        // ★ 2027-01-02 存在性闸门（q297 f184 现场）：磁盘上没有的路径写进剪贴板只会得到一条死路径——
+        //   粘贴侧 readFiles 按 existsSync 过滤（到处粘不出来）、kope-a 的 hasUrls 分支按 os.path.exists
+        //   过滤（卡片不出现）、mem 本来就读不到像素。全灭 → 如实 false（调用方据此自愈或如实报错）；
+        //   混着死路径 → 只写活着的那几条。
+        const list = paths.filter((p): p is string => {
+            if (typeof p !== 'string' || !p) return false;
+            try { return fs.existsSync(p); } catch { return false; }
+        });
+        if (list.length === 0) {
+            console.warn('[klipzap] writeFiles: 无一条路径在磁盘上 → 拒绝写入（防假成功）');
+            return false;
+        }
 
         // ⓪ mac: pyobjc 助手写 NSPasteboard（writeObjects NSURL + 经典 NSFilenamesPboardType 追加）
         //   对位物 = Win 的 CF_HDROP；py 不可用/失败 → 返回 false（渲染层回退文本路径，零回归）

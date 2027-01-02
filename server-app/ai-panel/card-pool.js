@@ -676,18 +676,44 @@ var CardPool = (function () {
     } catch (_) { }
   }
 
+  // 已渲染的 <img> → PNG dataURL：磁盘文件已不在（临时区被清/文件被删）时的兜底——
+  //   像素还在内存里，画面看得见就应该拷得走。拿不到（未加载/跨域污染）→ null（如实失败）
+  function _imgCanvasDataUrl(img) {
+    try {
+      if (!img || !img.naturalWidth || !img.naturalHeight) return null;
+      var c = document.createElement('canvas');
+      c.width = img.naturalWidth; c.height = img.naturalHeight;
+      var ctx = c.getContext('2d');
+      if (!ctx) return null;
+      ctx.drawImage(img, 0, 0);
+      var du = c.toDataURL('image/png');
+      return (du && du.indexOf('data:image/') === 0) ? du : null;
+    } catch (_) { return null; }
+  }
+
   // 三动作执行（桥 = parent.qqqideBridge.clipboard.*，与悬浮预览层同源）
   function _imgActDo(act, img) {
     var b = null;
     try { b = (window.parent && window.parent.qqqideBridge) || null; } catch (_) { }
     var p = _imgActLocalPath(img);
     var src = (img && img.src) || '';
+    var _okToast = function (key, fb) { _imgActQoast(_qq(key, fb), 'success'); };
+    var _failToast = function () { _imgActQoast(_qq('shell.overlay.copyFailed', '复制失败'), 'error'); };
     if (act === 'mem') {
       var payload = p ? { path: p } : (/^data:/i.test(src) ? { dataUrl: src } : null);
-      if (!payload || !b || !b.clipboard || !b.clipboard.writeImage) { _imgActQoast(_qq('shell.overlay.copyFailed', '复制失败'), 'error'); return; }
+      if (!b || !b.clipboard || !b.clipboard.writeImage) { _failToast(); return; }
+      // ★ 磁盘文件已不在（或压根没本地路径）→ 用已渲染的像素（mem 的语义是「图进内存」，与文件在不在无关）
+      var _memByCanvas = function () {
+        var du = _imgCanvasDataUrl(img);
+        if (!du) { _failToast(); return; }
+        b.clipboard.writeImage({ dataUrl: du }).then(function (ok2) {
+          if (ok2) _okToast('shell.overlay.memOk', '图片已进入内存，可直接粘贴'); else _failToast();
+        }).catch(_failToast);
+      };
+      if (!payload) { _memByCanvas(); return; }
       b.clipboard.writeImage(payload).then(function (ok) {
-        _imgActQoast(ok ? _qq('shell.overlay.memOk', '图片已进入内存，可直接粘贴') : _qq('shell.overlay.copyFailed', '复制失败'), ok ? 'success' : 'error');
-      }).catch(function () { _imgActQoast(_qq('shell.overlay.copyFailed', '复制失败'), 'error'); });
+        if (ok) _okToast('shell.overlay.memOk', '图片已进入内存，可直接粘贴'); else _memByCanvas();
+      }).catch(_memByCanvas);
       return;
     }
     if (!p) {
@@ -696,10 +722,26 @@ var CardPool = (function () {
       return;
     }
     if (act === 'file') {
-      if (!b || !b.clipboard || !b.clipboard.writeFiles) { _imgActQoast(_qq('shell.overlay.copyFailed', '复制失败'), 'error'); return; }
+      if (!b || !b.clipboard || !b.clipboard.writeFiles) { _failToast(); return; }
+      // ★ 磁盘文件已不在（被清/被删）→ 把屏上像素写回原路径（自愈：楼层引用随之复活，稍后还能再打开）
+      //   ，再复制文件。写回只在「原目录还在」时做（不复活已删的幽灵目录），否则如实失败。
+      var _fileByCanvas = function () {
+        try {
+          var du = _imgCanvasDataUrl(img);
+          var b64 = du ? du.slice(du.indexOf(',') + 1) : '';
+          if (!b64 || !b.fs || !b.fs.writeBase64) { _failToast(); return; }
+          var dir = p.replace(/[\\/][^\\/]*$/, '');
+          Promise.resolve(b.fs.exists ? b.fs.exists(dir) : true).then(function (dx) {
+            if (dx === false) { _failToast(); return null; }
+            return b.fs.writeBase64(p, b64).then(function () { return b.clipboard.writeFiles([p]); }).then(function (ok2) {
+              if (ok2) _okToast('shell.overlay.fileOk', '文件已复制，可直接粘贴'); else _failToast();
+            });
+          }).catch(_failToast);
+        } catch (_) { _failToast(); }
+      };
       b.clipboard.writeFiles([p]).then(function (ok) {
-        _imgActQoast(ok ? _qq('shell.overlay.fileOk', '文件已复制，可直接粘贴') : _qq('shell.overlay.copyFailed', '复制失败'), ok ? 'success' : 'error');
-      }).catch(function () { _imgActQoast(_qq('shell.overlay.copyFailed', '复制失败'), 'error'); });
+        if (ok) _okToast('shell.overlay.fileOk', '文件已复制，可直接粘贴'); else _fileByCanvas();
+      }).catch(_fileByCanvas);
       return;
     }
     if (act === 'path') {

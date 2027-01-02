@@ -146,7 +146,6 @@ function updateTierButtons(tierIndex) {
     }
     // Z 的选中态是按任务的（byok cfg.questZ）→ 切任务（本函数是唯一喉道）后重画它
     try { if (window.qqqByok && window.qqqByok.refreshButton) window.qqqByok.refreshButton(); } catch (_) { }
-    try { if (window.qqqDzSurface) window.qqqDzSurface.sync(); } catch (_) { }
 }
 
 // dz 区同一格单选：1/2/3 与 D 都抢“这个任务走哪条通道”——走了它们，本任务的 Z 就让位
@@ -189,14 +188,15 @@ document.querySelectorAll('.tier-btn[data-tier]').forEach(function (btn) {
 });
 
 // ═══ D 线（赞助证明不限量）—— dz 区 D 按钮 / 兑换卡片 / 剩余分钟 ══════════
-// 服务端真理：GET /api/qqqide/voucher（未生效 D{券数}／生效中 D{剩余分钟}+细虚线滚动）
+// 数据：服务端真理，由主窗统一收（活动清单 ui.voucher · 60s）再广播到三个面板 → 本窗不自己轮询
+//（旧写法 3 面板 × 30s = 6 次/分钟/窗口）；只在开机 / 倒计时到点 / 回前台问主窗一句。
 //   · 窗口内点 D = 选中／取消 D 线（不再扣费）
 //   · 窗口外点 D = 请主窗口弹兑换卡片（整窗居中 · core/dline-card.js）：1 ge + 1 张赞助证明 → 60 分钟
 //   · 选择态 per-quest（ai.questDL.{questId}）：三面板、每个任务各自一份
 var _dVoucher = null;
 var _dAt = 0;            // 上次拉取 voucher 状态的本机时刻（倒计时基线：只用增量，不信绝对时钟）
 var _dSelQuest = null;
-var _dPollTimer = null, _dTickTimer = null, _dCutToastAt = 0, _dExpireProbeAt = 0;
+var _dTickTimer = null, _dCutToastAt = 0, _dExpireProbeAt = 0;
 var _dSelWas = false;   // 上一次渲染的选中态（true→false 时要回补 1/2/3 的高亮）
 function _dLeftSec() {
     var v = _dVoucher;
@@ -220,60 +220,47 @@ function _dSetSelected(on) {
     if (on) _zSetOff();   // 选 D 线 = 同一格单选的另一条路 → 本任务 Z 让位（Z 开着时 X-DLine 永远轮不到）
     _dRender();
 }
-function _dBase() {
-    try { return String(GATEWAY_URL_PRIMARY || '').replace('/api/v3/ai/chat', ''); } catch (_) { return ''; }
-}
+
 function _dToken() {
     try {
         if (parent && parent.window && parent.window.qqqLogin && parent.window.qqqLogin.getAuthToken) return parent.window.qqqLogin.getAuthToken() || '';
     } catch (_) { }
     return '';
 }
-function _dAppVer() {
-    try {
-        if (parent && parent.window && parent.window.qqqBootInfo && parent.window.qqqBootInfo.version) return String(parent.window.qqqBootInfo.version).replace(/^v/i, '');
-    } catch (_) { }
-    return '';
-}
+
 function _dToast(msg, type) {
     try {
         var q = parent && parent.window && parent.window.qqqideQoast;
         if (q && q.show) { q.show(msg, { type: type || 'info' }); return; }
     } catch (_) { }
 }
-function _dJSON(path, method, body) {
-    var base = _dBase();
-    if (!base) return Promise.reject(new Error('no base'));
-    var headers = { 'Content-Type': 'application/json' };
-    var t = _dToken(); if (t) headers['Authorization'] = 'Bearer ' + t;
-    var av = _dAppVer(); if (av) headers['X-App-Version'] = av;
-    var opt = { method: method || 'GET', headers: headers };
-    if (body) opt.body = JSON.stringify(body);
-    return fetch(base + path, opt).then(function (r) {
-        return r.json().then(function (j) { return { ok: r.ok, status: r.status, j: j }; })
-            .catch(function () { return { ok: r.ok, status: r.status, j: null }; });
-    });
-}
-function _dRefresh() {
-    if (!_dToken()) { _dVoucher = { count: 0, active: false }; _dAt = Date.now(); _dRender(); return Promise.resolve(); }
-    return _dJSON('/api/qqqide/voucher').then(function (res) {
-        if (!res.ok || !res.j || !res.j.ok || !res.j.voucher) return;
-        var prev = _dVoucher;
-        _dVoucher = res.j.voucher || {};
-        _dAt = Date.now();
-        if (typeof res.j.balance_wge === 'number') _dVoucher.balance_wge = res.j.balance_wge;
-        // 硬掰断：只在「刚被服务端封口」的 2 分钟内且第一次见到时提示（close_reason 会留在链行上，不能每开一次面板都弹）
-        var cutAt = (_dVoucher.close_reason === 'room_cap') ? (_dVoucher.closed_at || 0) : 0;
-        var cutAge = Date.now() / 1000 - cutAt;
-        if (cutAt && cutAge >= -5 && cutAge < 120 && (!prev || prev.closed_at !== cutAt) && Date.now() - _dCutToastAt > 60000) {
-            _dCutToastAt = Date.now();
-            _dToast('检测到异常用量，本轮不限量已结束', 'warning');
+// 向主窗问一句（core/dline-card.js 是唯一向服务端拿券状态并广播的地方）—— 本窗零网络
+function _dAsk(force) {
+    try {
+        if (window.parent && window.parent !== window) {
+            window.parent.postMessage({ type: 'qqq-dline-ask', force: !!force }, '*');
         }
-        // 服务端确认已不在窗口：撤掉本任务的 D 选中（D 不能一边亮红、一边按普通档位扣费）
-        if (!_dVoucher.active && _dSelected()) _dSetSelected(false);
-        _dRender();
-        _dEnsureTimers();
-    }).catch(function () { });
+    } catch (_) { }
+}
+function _dRefresh(force) {
+    if (!_dToken()) { _dApplyVoucher({ count: 0, active: false }); return; }
+    _dAsk(force);
+}
+function _dApplyVoucher(v) {
+    var prev = _dVoucher;
+    _dVoucher = v || {};
+    _dAt = Date.now();
+    // 硬掰断：只在「刚被服务端封口」的 2 分钟内且第一次见到时提示（close_reason 会留在链行上，不能每开一次面板都弹）
+    var cutAt = (_dVoucher.close_reason === 'room_cap') ? (_dVoucher.closed_at || 0) : 0;
+    var cutAge = Date.now() / 1000 - cutAt;
+    if (cutAt && cutAge >= -5 && cutAge < 120 && (!prev || prev.closed_at !== cutAt) && Date.now() - _dCutToastAt > 60000) {
+        _dCutToastAt = Date.now();
+        _dToast('检测到异常用量，本轮不限量已结束', 'warning');
+    }
+    // 服务端确认已不在窗口：撤掉本任务的 D 选中（D 不能一边亮红、一边按普通档位扣费）
+    if (!_dVoucher.active && _dSelected()) _dSetSelected(false);
+    _dRender();
+    _dEnsureTimers();
 }
 function _dEnsureTimers() {
     if (!_dTickTimer) {
@@ -282,13 +269,10 @@ function _dEnsureTimers() {
             // 本地算到 0 就向服务端对一次账（节流 5s），由服务端决定窗口是否真的结束
             if (_dVoucher && _dVoucher.active && _dLeftSec() <= 0 && Date.now() - _dExpireProbeAt > 5000) {
                 _dExpireProbeAt = Date.now();
-                _dRefresh();
+                _dRefresh(true);
             }
             _dRender();
         }, 1000);
-    }
-    if (!_dPollTimer) {
-        _dPollTimer = setInterval(function () { if (!document.hidden) _dRefresh(); }, 30000);
     }
 }
 function _dRender() {
@@ -328,7 +312,6 @@ function _dRender() {
         }
         _dSelWas = false;
     }
-    try { if (window.qqqDzSurface) window.qqqDzSurface.sync(); } catch (_) { }
 }
 
 // ── 兑换卡片不在面板里：兑换是账号级动作（不是某个面板/某个任务的事），
@@ -361,13 +344,10 @@ window.addEventListener('message', function (e) {
     var d = e.data;
     if (!d || (d.type !== 'qqq-dline-redeemed' && d.type !== 'qqq-dline-voucher')) return;
     if (d.voucher) {
-        _dVoucher = d.voucher;
-        _dAt = Date.now();
-        if (typeof d.balance_wge === 'number') _dVoucher.balance_wge = d.balance_wge;
+        if (typeof d.balance_wge === 'number') d.voucher.balance_wge = d.balance_wge;
+        _dApplyVoucher(d.voucher);
     }
     if (d.type === 'qqq-dline-redeemed') _dSetSelected(true);   // 一旦切过去 = 立即成交
-    _dRender();
-    _dEnsureTimers();
 });
 
 // AiGateway 消费：本请求是否走 D 线（选中 + 服务端窗口生效）

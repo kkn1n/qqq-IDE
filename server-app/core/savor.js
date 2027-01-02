@@ -351,7 +351,9 @@
         try { b.onEvent(_onAudioEvent); } catch (e) { }
       }
       setTimeout(_syncFromEngine, 1500);
-      setInterval(function () { _refreshRadio(); }, RADIO_POLL_MS);
+      // 隐藏窗零请求（回前台再拉：_refreshRadio 自己看 radioKnownAt 节流）
+      setInterval(function () { if (!document.hidden) _refreshRadio(); }, RADIO_POLL_MS);
+      document.addEventListener('visibilitychange', function () { if (!document.hidden) _refreshRadio(); });
     }, 800);
   }
   if (document.readyState === 'loading') {

@@ -703,6 +703,10 @@
             "fbMint": "받은 금액",
             "fbSaved": "절약한 금액",
             "fbNonAi": "특권 교환",
+            "fbDline": "중 D 라인 무제한",
+            "fbAll": "전체",
+            "fb30": "최근 30일",
+            "fbNote": "무료 제공분 = 받은 양 − 특전 + 절약",
             "spend": "지출",
             "spendAi": "AI 사용",
             "spendCard": "카드 지출"

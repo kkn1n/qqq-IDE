@@ -1715,12 +1715,13 @@ async function _executeSend(intent) {
                 agent._floorOnErrorCalled = false;
                 // ★ Clear building floor state (was never cleared after onDone,
                 //   causing switchQuest to treat capped floor as still-building →
-                //   card cleared & reloaded on re-switch → first-render DOM lost)
-                var _cardDone = cardPool._cards[qid];
-                if (_cardDone && _cardDone.buildingFloor === floorNum) {
-                    _cardDone.buildingFloor = null;
-                    if (aiDiv) aiDiv.classList.remove('card-building');
-                }
+                //   card cleared & reloaded on re-switch → first-render DOM lost)                var _cardDone = cardPool._cards[qid];
+                if (_cardDone && _cardDone.buildingFloor === floorNum) {
+                    _cardDone.buildingFloor = null;
+                    if (aiDiv) aiDiv.classList.remove('card-building');
+                }
+                // 朗读排队：这条回复点过朗读但还没写完 → 终稿已上屏，现在开读
+                try { if (window.qqqSpeak && window.qqqSpeak._onFloorDone) window.qqqSpeak._onFloorDone(aiDiv, _targetDiv2); } catch (_spk) { }
                 if (typeof _finalizeAllTxt === 'function') await _finalizeAllTxt(aiDiv, _allTxtPathLocal, agent, floorNum, timing);
                 // ★ onDone 强制刷新 A1 第二行（FILE/ROW），防 all.txt 轮询漏掉
                 if (aiDiv && aiDiv._a1Block && typeof _updateA1Row2 === 'function') {

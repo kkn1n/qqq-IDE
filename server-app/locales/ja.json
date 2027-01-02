@@ -703,6 +703,10 @@
             "fbMint": "獲得済み",
             "fbSaved": "節約額",
             "fbNonAi": "特典を交換",
+            "fbDline": "うち D ライン無制限",
+            "fbAll": "すべて",
+            "fb30": "過去30日",
+            "fbNote": "無料提供分 = 受取 − 特典 + 割引",
             "spend": "支出",
             "spendAi": "AI 消費",
             "spendCard": "カード支出"

@@ -1100,7 +1100,6 @@
             btn.classList.remove('byok-on');
             btn.title = _t('ai.byok.tipOff', '自带 API Key：本任务未启用（点击启用 · 右键设置）');
         }
-        try { if (window.qqqDzSurface) window.qqqDzSurface.sync(); } catch (_) { }
     }
 
     var _overlay = null;
