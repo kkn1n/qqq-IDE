@@ -43,17 +43,69 @@ test('_nextLimit：按实测速度算下一块（合成要塞进当前块的播�
     const dom = load({ tts: {}, audio: {} });
     t.after(() => dom.window.close());
     const S = dom.window.qqqSpeak;
-    // 本机实测 piper 路径：块 34 字 / 合成 4788ms / 音频 6101ms → 下一块 ≈ 34×6101/4788×0.9 ≈ 39
-    assert.strictEqual(S._nextLimit(34, 6101, 4788), 39);
+    // 本机实测 piper 路径：块 34 字 / 合成 4788ms / 音频 6101ms → 扣掉 3s 启动，每字 52.6ms
+    // → 余量公式 (0.9×6101 − 3000) / 52.6 ≈ 47；但小块上 k 被高估，至少 ×1.5（34→51）
+    assert.strictEqual(S._nextLimit(34, 6101, 4788), 51);
     // 快模型（合成 2s 出 40s 音频）→ 直接顶到上限 240
     assert.strictEqual(S._nextLimit(60, 40000, 2000), 240);
     // 追不上实时（2s 音频要 4s 合成）→ 上限 240（少起进程，停顿不可避免）
     assert.strictEqual(S._nextLimit(60, 2000, 4000), 240);
-    // 不缩：实测很慢时也保持本块大小（块越小，启动开销摊得越差）
-    assert.strictEqual(S._nextLimit(60, 6100, 6000), 60);
+    // 刚好追上（6s 合成换 6.1s 音频）→ ×1.5 封顶步进 60→90（不是全部开满）
+    assert.strictEqual(S._nextLimit(60, 6100, 6000), 90);
+    // 回归：首块 31 字（合成 5681 / 音频 5990）——旧版按比例外推得 29 → 永远 31 字、每块重载一次模型；
+    // 加法版算出 27（被高估的 k 压回去）也是原地踏步 → 必须至少 ×1.5（31→47）
+    assert.strictEqual(S._nextLimit(31, 5990, 5681), 47);
+    // 实测回归（本机 240 字 zh：合成 21036 / 音频 48118）→ 追得上 → 直接开满 240
+    assert.strictEqual(S._nextLimit(240, 48118, 21036), 240);
     // 量不到（durMs/wall 缺失）→ 上限
     assert.strictEqual(S._nextLimit(60, 0, 100), 240);
     assert.strictEqual(S._nextLimit(60, 1000, 0), 240);
+});
+
+test('超时按值绑定到块：上一块的 6s 保底超时不能打死下一块（闭包 var seq 回归）', async (t) => {
+    const handlers = [];
+    let seq2 = 0, synthN = 0;
+    const bridge = {
+        tts: {
+            synth: async () => {
+                synthN++;
+                await tick(1);
+                return { ok: true, wav: 'x.wav', durMs: synthN === 1 ? 300 : 30000 };
+            },
+            prepare: async () => ({ ok: true }),
+            onEvent: () => () => { },
+        },
+        audio: {
+            invoke: async (name, arg) => {
+                if (name === 'speak') {
+                    if (synthN === 1) { setTimeout(() => { for (const h of handlers) h({ event: 'speech_done', seq: arg.seq }); }, 3); }
+                    else seq2 = arg.seq;          // 第二块：不给 speech_done（模拟还在播）
+                }
+                return { ok: true };
+            },
+            onEvent: (cb) => { handlers.push(cb); return () => { }; },
+        },
+    };
+    const dom = load(bridge);
+    t.after(() => dom.window.close());
+    const win = dom.window;
+    const el = win.document.createElement('div');
+    el.className = 'msg msg-ai';
+    el._rawMarkdown = '第一句话用来当首块。' + '这是第二段比较长的文字，用来充当第二块的内容。'.repeat(8);
+    const btn = win._mkAiSpeakBtn(el);
+    el.appendChild(btn);
+    win.document.body.appendChild(el);
+
+    btn.click();
+    await tick(250);                          // 首块播完 → 进入第二块
+    assert.ok(btn.classList.contains('sp-on'), '应进入第二块');
+    await tick(6600);                         // 越过首块的 300+6000 保底超时
+    const msg = win.document.querySelector('#speak-bar .sp-msg');
+    assert.ok(btn.classList.contains('sp-on'), '首块的超时不能打死第二块（seq 必须按值锁进闭包）');
+    assert.ok(!msg || !msg.textContent, '不能出现「没有声音输出」');
+    for (const h of handlers) h({ event: 'speech_done', seq: seq2 });
+    await tick(60);
+    assert.strictEqual(btn.classList.contains('sp-on'), false, '读完必须收摊');
 });
 
 test('多块朗读：逐块合成 + speech_done 接续，全文一字不丢', async (t) => {

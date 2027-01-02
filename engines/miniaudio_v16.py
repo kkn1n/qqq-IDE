@@ -58,6 +58,9 @@ EMPTY_READ_RETRIES = 6
 EMPTY_READ_SLEEP = 0.0
 
 PCM_CACHE_MAX_ITEMS = 8
+# ★ SFX 解码缓存（PCM）总字节上限：每个朗读 chunk 都是一条新 wav 路径（44.1k 立体声 16bit ≈176KB/s），
+#   不设上限会随朗读时长一直涨（4 分钟朗读 ≈ 40 个 chunk ≈ 70MB）
+SFX_CACHE_MAX_BYTES = 48 * 1024 * 1024
 
 
 def _db_to_int16_threshold(db: float) -> int:
@@ -2546,7 +2549,9 @@ class UltraFastConcurrentSFX:
             return None
         with self._cache_lock:
             if path in self._cache:
-                return self._cache[path]
+                item = self._cache.pop(path)      # LRU：命中的挪到最新
+                self._cache[path] = item
+                return item
         try:
             decoded = miniaudio.decode_file(path, output_format=self.sample_format, nchannels=self.nchannels, sample_rate=self.sample_rate)
             # ★ SIGNED16 解码产物是 array.array('h') 而非 bytes: array.len=元素数=字节数/2
@@ -2558,6 +2563,12 @@ class UltraFastConcurrentSFX:
             item = (pcm, dur)
             with self._cache_lock:
                 self._cache[path] = item
+                total = sum(len(v[0]) for v in self._cache.values())
+                while total > SFX_CACHE_MAX_BYTES and len(self._cache) > 1:
+                    old = next(iter(self._cache))
+                    if old == path:
+                        break
+                    total -= len(self._cache.pop(old)[0])
             return item
         except Exception:
             return None
@@ -2661,7 +2672,17 @@ class UltraFastConcurrentSFX:
                     with self._voices_lock:
                         pending = [v for v in self._voices if v["offset"] < v["length"]]
                     if pending:
-                        self._ensure_device()  # 有声音在播 → 立即重建续播
+                        if not self._ensure_device():
+                            # ★ 重建失败必须回告（禁静默）：否则面板只能等到超时、还把原因错报成「设备不可用」
+                            with self._voices_lock:
+                                dropped = [v for v in self._voices if v["offset"] < v["length"]]
+                                self._voices = [v for v in self._voices if v["offset"] >= v["length"]]
+                            err = "device_failed:" + (self._last_device_error or "unknown")
+                            for v in dropped:
+                                cb = v.get("fail")
+                                if cb is not None:
+                                    try: cb(err)
+                                    except Exception: pass
 
         threading.Thread(target=_watch, name="sfx-watchdog", daemon=True).start()
 
@@ -2720,14 +2741,22 @@ class UltraFastConcurrentSFX:
             if not active:
                 silence_frames += framecount
                 if silence_frames >= max_silence:
-                    # ★ No voices for 2s → stop device to release handle
+                    # ★ No voices for 2s → stop device to release handle.
+                    #   退场前在设备锁内复查一次声部：_add_voice 可能刚把新声部塞进来、并看到设备还活着
+                    #   （_ensure_device 返回 True）→ 这里若照旧关设备退出，新声部就永远播不出来（哑到超时）
+                    gone = False
                     with self._device_lock:
-                        if self._device:
-                            # Schedule close on another thread to avoid deadlock
-                            dev = self._device
-                            self._device = None
-                            threading.Thread(target=lambda d: (d.close()), args=(dev,), daemon=True).start()
-                    return  # exit generator
+                        with self._voices_lock:
+                            has_new = any(v["offset"] < v["length"] for v in self._voices)
+                        if not has_new:
+                            if self._device:
+                                dev = self._device
+                                self._device = None
+                                threading.Thread(target=lambda d: (d.close()), args=(dev,), daemon=True).start()
+                            gone = True
+                    if gone:
+                        return  # exit generator
+                    silence_frames = 0
                 # Yield exactly framecount frames of silence, wait for next request
                 framecount = (yield bytes(chunk_bytes))
                 continue

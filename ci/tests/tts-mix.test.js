@@ -58,6 +58,20 @@ test('langRuns: 拉丁语种靠停用词判（法/德/西），判不出回落 h
     assert.deepStrictEqual(seg.map((s) => s.lang), ['de']);
 });
 
+test('langRuns: । ॥（U+0964/0965）是中性句读，不单独切出 hi 段', () => {
+    // 回归：旁遮普语句尾的 । 落在天城文区块 → 单独切出 1 个字的 hi 段（多起一次进程、声音换人）
+    const r = tts.langRuns('ਸਤ ਸ੍ਰੀ ਅਕਾਲ। ਅੱਜ ਮੌਸਮ ਵਧੀਆ ਹੈ।');
+    assert.deepStrictEqual(r.map((s) => s.lang), ['pa']);
+    assert.strictEqual(r[0].text.includes('।'), true, '句读要跟着原段走');
+});
+
+test('detectLatinLang: 表格 / 语种代码碎片不误判成外语（ca/es 回归）', () => {
+    // 真实踩到的串（朗读文本里的「每行预期选声」表格）：3 个停用词命中 / 18 个词 → 曾判成 ca
+    const t = 'en，supertonic。4 / 5，ja / ko，supertonic。6 / 7，ar / hi，supertonic。8 / 11 / 12，de / fr / vi，supertonic。9 / 13，el / uk，supertonic。10，th，eSpeak th（';
+    assert.strictEqual(tts.detectLatinLang(t, 'zh'), 'en');
+    assert.strictEqual(tts.detectLatinLang('zh/en，Supertonic', 'zh'), 'en');
+});
+
 test('langRuns: 西里尔 / 阿拉伯 细分（uk、fa、ur）', () => {
     assert.deepStrictEqual(tts.langRuns('Привіт, як справи').map((s) => s.lang), ['uk']);
     assert.deepStrictEqual(tts.langRuns('Привет как дела').map((s) => s.lang), ['ru']);

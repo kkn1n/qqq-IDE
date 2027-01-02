@@ -16,6 +16,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import { enginesRoot, getComponentBin } from './component-checker';
 import { QzSpawn } from './qz-spawn';
+import { synthKey, TtsCache } from './tts-cache';
 
 // 朗读资产只走 ¥0 自出源（与安装包同一链）：dlcn（老轻量，反代 R2 + 盘缓存）→ dl.gh555.com（R2 自定义域，出口免费）
 // → dl.qqqide.com（老轻量第二域名）。cdn.gh555.com 是付费边缘（0.24 元/GB 外网 + 回源），400MB 级资产禁走它。
@@ -257,6 +258,8 @@ async function _mapLimit<T, R>(items: T[], limit: number, fn: (it: T) => Promise
 export interface LangSeg { lang: string; text: string }
 
 function _scriptOf(cp: number): string {
+    // । ॥（U+0964/0965）是天城文区块里的「句号」，旁遮普、印地等共用 → 判中性标点，跟着上一段走
+    if (cp === 0x0964 || cp === 0x0965) return '';
     if ((cp >= 0x3040 && cp <= 0x30ff) || (cp >= 0x31f0 && cp <= 0x31ff)) return 'kana';
     if ((cp >= 0xac00 && cp <= 0xd7af) || (cp >= 0x1100 && cp <= 0x11ff) || (cp >= 0x3130 && cp <= 0x318f)) return 'hangul';
     if ((cp >= 0x3400 && cp <= 0x9fff) || (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0x20000 && cp <= 0x2ebef)) return 'han';
@@ -374,7 +377,9 @@ export function detectLatinLang(text: string, hint?: string): string {
         if (sc > bestScore) { bestScore = sc; best = lang; ties.length = 0; ties.push(lang); }
         else if (sc === bestScore && sc > 0) ties.push(lang);
     }
-    if (bestScore >= 2 || (bestScore >= 1 && words.length <= 4)) {
+    // 至少 2 个停用词命中、且命中 ≥ 全段词数的 1/4：『en，supertonic。4 / 5，ja / ko…』这种表格式/
+    // 语种代码碎片，en+de+el 能凑 3 分 → 判成加泰罗尼亚语，读出来是错的嗓音。
+    if (bestScore >= 2 && bestScore * 4 >= words.length) {
         if (ties.indexOf(best) < 0) ties.push(best);
         if (hintOk && ties.indexOf(h) >= 0) return h;
         return best;
@@ -850,6 +855,7 @@ export class TtsService {
     private _inflight = new Map<string, Promise<void>>();
     private _seq = 0;
     private _wavDir: string;
+    private _cache: TtsCache;
     private _lexCache = new Map<string, Set<string>>();
     private _rtf = new Map<string, number>();
     private _rtfLoaded = false;
@@ -861,6 +867,7 @@ export class TtsService {
 
     constructor(private portableRoot: string, cacheDir: string, private qz: QzSpawn) {
         this._wavDir = path.join(cacheDir, 'tts');
+        this._cache = new TtsCache(path.join(cacheDir, 'tts-cache'));
         this._sweepWavs();
     }
 
@@ -885,6 +892,7 @@ export class TtsService {
             }
         } catch { /* ignore */ }
     }
+
 
     engineReady(): boolean {
         try {
@@ -1090,6 +1098,11 @@ export class TtsService {
         if (chosen.some(c => c.def.kind !== 'espeak') && !this.engineReady()) {
             return { ok: false, code: 'need_engine', lang: segs[0].lang };
         }
+        // 缓存：文本 + 语速 + 选声方案（换装了更好的模型 → 方案变 → 自然不命中）
+        const t0 = Date.now();
+        const key = synthKey(raw, speed, hint, chosen.map(c => c.def.id + ':' + c.callLang).join(','));
+        const hit = this._cache.get(key);
+        if (hit) return hit;
         for (const s of segs) this._bgUpgrade(s.lang);
 
         const groups: { def: ModelDef; callLang: string; text: string; lang: string }[] = [];
@@ -1127,13 +1140,13 @@ export class TtsService {
         }
         const langs: string[] = [];
         for (const s of segs) if (langs.indexOf(s.lang) < 0) langs.push(s.lang);
-        return {
+        return this._cache.put(key, {
             ok: true, wav: out, durMs: _wavDurationMs(out),
             lang: segs.length === 1 ? segs[0].lang : 'mix',
             langs: langs,
             voice: parts.length === 1 ? parts[0].voice : 'mix',
             parts: partInfo, gapMs: gapMs,
-        };
+        }, Date.now() - t0);
     }
 
     private _callLang(m: ModelDef, lang: string): string {

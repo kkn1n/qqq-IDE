@@ -234,12 +234,17 @@
         return { chunk: s.slice(0, cut).replace(/\s+$/, ''), rest: s.slice(cut).replace(/^\s+/, '') };
     }
 
+    // 合成墙钟 ≈ 进程启动（载模型）固定开销 + 每字成本（本机实测 zh: 3.5s + 73ms/字）。
+    // 固定开销是正截距：按比例外推（dur/wall）会把「墙钟几乎全是启动」误判成「追不上播放」→ 永远停在
+    // 30 字小块、每块都重付一次 3s 启动费。所以：追上就按「扣掉启动费」的余量外扩、并至少 ×1.5
+    // （小块上 k 被高估，单靠公式只涨一两个字 → 还是原地踏步）；没追上（高语速 / 慢机器）→ 直接开满摊薄启动费。
+    var SPAWN_MS = 3000;   // 实机实测：piper-zh 载模型 ≈3.0–3.4s · supertonic ≈2.0–2.2s
     function _nextLimit(chars, durMs, wallMs) {
         if (!(chars > 0) || !(durMs > 0) || !(wallMs > 0)) return MAX_CHARS;
-        if (wallMs > durMs) return MAX_CHARS;          // 本块合成已比播放慢 → 追不上；块开大少起进程
-        // 过原点的线性外推：墙钟里含启动开销（正截距）→ 外推值偏大 → 估算偏保守，不会把下一块算大
-        var f = durMs / wallMs * 0.9;                  // 0.9 = 留调度/网络抖动
-        return Math.max(MIN_CHARS, Math.min(MAX_CHARS, Math.max(chars, Math.round(chars * f))));
+        if (wallMs > durMs) return MAX_CHARS;          // 本块没追上（2.2× 语速 / 慢机器）→ 开大：把启动费摊到更多字上
+        var k = (wallMs - SPAWN_MS) / chars;           // 每字合成成本（扣掉固定启动）
+        var fit = k > 0 ? Math.floor((durMs * 0.9 - SPAWN_MS) / k) : MAX_CHARS;
+        return Math.max(MIN_CHARS, Math.min(MAX_CHARS, Math.max(chars, fit, Math.round(chars * 1.5))));
     }
 
     // ── 跟读高亮（CSS Custom Highlight API） ────────────────────────────────
@@ -790,7 +795,11 @@
         var t0 = Date.now();
         return Promise.resolve()
             .then(function () { return _synthChunk(chunk, btn); })
-            .then(function (r) { return { res: r, wall: Date.now() - t0 }; },
+            .then(function (r) {
+                // 合成缓存命中（同文同速再点）→ 壳层带回上次实测墙钟：分块节奏与首次逐字一致 → 整段全命中
+                var w = (r && r.cached && r.wallMs > 0) ? r.wallMs : Date.now() - t0;
+                return { res: r, wall: w };
+            },
                 function (e) { return { res: { ok: false, code: 'exception', error: String((e && e.message) || e) }, wall: Date.now() - t0 }; });
     }
 
@@ -828,12 +837,15 @@
             }
             var seq = _seqBase + (++S.seq);
             _hlBegin(chunk, res, seq);
+            // ★ seq / durMs 按值锁进闭包：_run 是 while 循环、var 是函数级作用域 ——
+            //   老块（短 dur）的 6s 保底超时回调会读到新块的 seq，把新块当自己超时 → 「没有声音输出」杀人
             var wait = new Promise(function (resolve) {
-                S.waiters[seq] = resolve;
+                var mySeq = seq, myDur = res.durMs || 0;
+                S.waiters[mySeq] = resolve;
                 setTimeout(function () {
-                    var r = S.waiters[seq];
-                    if (r) { delete S.waiters[seq]; try { r({ ok: false, error: 'no_audio' }); } catch (_) { } }
-                }, (res.durMs || 0) + 6000);
+                    var r = S.waiters[mySeq];
+                    if (r) { delete S.waiters[mySeq]; try { r({ ok: false, error: 'no_audio' }); } catch (_) { } }
+                }, myDur + 6000);
             });
             var inv;
             try {
@@ -843,7 +855,7 @@
                 _fail('\u64ad\u653e\u5931\u8d25\uff1a' + String((e && e.message) || e));
                 return;
             }
-            if (inv && inv.ok === false) {
+            if (inv && (inv.ok === false || inv.error)) {   // 桥的失败回包是 {error}（没有 ok 字段）
                 delete S.waiters[seq];
                 _fail('\u64ad\u653e\u5931\u8d25\uff1a' + String(inv.error || 'unknown'));
                 return;
@@ -855,7 +867,7 @@
             if (end && end.ok === false) {
                 if (end.error === 'stopped') { _fail('\u6717\u8bfb\u5df2\u88ab\u4e2d\u65ad\uff08\u97f3\u9891\u88ab\u505c\u6389\u6216\u53e6\u4e00\u5904\u5f00\u59cb\u6717\u8bfb\uff09', true); return; }
                 _fail(end.error === 'no_audio'
-                    ? '\u6ca1\u6709\u58f0\u97f3\u8f93\u51fa\uff08\u97f3\u9891\u8bbe\u5907\u4e0d\u53ef\u7528\uff09'
+                    ? '\u6717\u8bfb\u8d85\u65f6\uff1a\u6ca1\u6709\u6536\u5230\u64ad\u653e\u5b8c\u6210\u4fe1\u53f7'
                     : ('\u64ad\u653e\u5931\u8d25\uff1a' + end.error));
                 return;
             }
